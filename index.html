@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MouseHub</title>
+<link rel="stylesheet" href="styles.css">
+<link rel="stylesheet" href="breeding.css">
+<script src="src/theme.js"></script>
+</head>
+<body>
+<header>
+  <h1>🐭 MouseHub</h1>
+  <div class="tabs"><button data-tab="cages" class="on">Cages</button><button data-tab="breeding">Breeding</button><button data-tab="archive">Archive</button><button data-tab="rack">Rack</button></div>
+  <button class="primary" id="btnOpen">Open…</button>
+  <button id="btnSave" disabled title="Save (Ctrl+S)">Save .json</button>
+  <button id="btnSaveAs" data-native hidden disabled title="Save under a new name / in another folder">Save as…</button>
+  <button id="btnCsv" disabled title="Export what the current tab shows to CSV (opens in Excel)">Export CSV</button>
+  <button id="btnUndo" disabled>↶ Undo</button>
+  <button id="btnRedo" disabled>↷ Redo</button>
+  <input type="search" id="q" placeholder="Search cage, tag, genotype, notes…">
+  <button id="btnTheme" title="Theme">☀</button>
+  <button id="btnSettings" data-native hidden title="Settings (your name, Mac smb:// address, backups, rack size)">⚙</button>
+  <span id="status"></span>
+  <input type="file" id="file" accept=".msj,.xml,.json" hidden>
+</header>
+<div id="banner" hidden></div>
+<div class="layout">
+  <nav class="side" id="side"></nav>
+  <main id="main"></main>
+  <aside class="right" id="right"></aside>
+</div>
+<div id="print"></div>
+<script src="src/dates.js"></script>
+<script src="src/breeding.js"></script>
+<script src="src/msj.js"></script>
+<script src="src/dom.js"></script>
+<script src="src/ops.js"></script>
+<script src="src/tracker.js"></script>
+<script src="src/ics.js"></script>
+<script src="src/pick.js"></script>
+<script src="src/scale.js"></script>
+<script src="src/weigh.js"></script>
+<script src="src/forms.js"></script>
+<script src="src/mouseinfo.js"></script>
+<script src="src/rack.js"></script>
+<script src="src/breeding_ui.js"></script>
+<script src="src/files.js"></script>
+<script src="src/app.js"></script>
+</body>
+</html>

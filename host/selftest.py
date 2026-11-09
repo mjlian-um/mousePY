@@ -1,0 +1,550 @@
+"""End-to-end self-test: the REAL native window (WebView2 / WKWebView) + the REAL JavaScript + the REAL Python storage.
+Run:  python host/app.py --selftest        (opens a hidden window, uses a temp folder, exits with 0 when everything passed)."""
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+import storage
+
+EXIT_CODE = 1
+HERE = Path(__file__).resolve().parent
+MSJ = HERE.parent.parent / "2026-11.msj"   # your real file (read only); the test saves its own copies in a temp folder
+
+
+class FakeGui:
+    """Stands in for the lowest layer only (the OS file dialog, which needs a human). Everything above it is the real pywebview code, so a bad
+    filter / argument is rejected here exactly as on a user's computer. Records the arguments it was given."""
+
+    def __init__(self, real, api):
+        self._real, self._api = real, api
+        self.calls = []
+
+    def __getattr__(self, name):
+        return getattr(self._real, name)
+
+    def create_file_dialog(self, dialog_type, directory, allow_multiple, save_filename, file_types, uid):
+        import webview
+        kind = "save" if dialog_type == webview.FileDialog.SAVE else "open"
+        self.calls.append({"kind": kind, "directory": directory, "save_filename": save_filename, "file_types": tuple(file_types)})
+        ans = (self._api._test or {}).get(kind)
+        p = ans.pop(0) if isinstance(ans, list) and ans else None
+        return (p,) if p else None
+
+
+def run_js(window, body, timeout=60):
+    """Run an async JS body that fills R; return R (or raise with the JS error)."""
+    window.evaluate_js("window.__st = null; (async () => { try { const R = {}; " + body + "\n; window.__st = R; } catch (e) { window.__st = { __error: String(e && e.stack || e) }; } })(); 0")
+    end = time.time() + timeout
+    while time.time() < end:
+        r = window.evaluate_js("window.__st")
+        if r is not None:
+            if "__error" in r:
+                raise RuntimeError("JS: " + r["__error"])
+            return r
+        time.sleep(0.15)
+    raise TimeoutError("JS flow did not finish: " + body[:80])
+
+
+def run(window, api):
+    global EXIT_CODE
+    results = []
+
+    def check(name, cond, detail=""):
+        results.append((name, bool(cond), "" if cond else f"  <-- {detail}"))
+        if os.environ.get("MOUSEHUB_SELFTEST_VERBOSE"):   # progress while it runs (a stuck step is then easy to find)
+            print(("PASS  " if cond else "FAIL  ") + name + ("" if cond else f"  <-- {detail}"), flush=True)
+
+    tmp = Path(tempfile.mkdtemp(prefix="mousehub_selftest_"))
+    share = tmp / "share"
+    share.mkdir()
+    try:
+        end = time.time() + 40
+        while time.time() < end and not window.evaluate_js("!!(window.MH && MH.files && MH.files.state && MH.files.state.info)"):
+            time.sleep(0.3)
+        check("native bridge is up in the real window", window.evaluate_js("MH.files.native() && MH.files.state.info.native"), "bridge not ready")
+        if not MSJ.exists():
+            results.append(("SKIPPED: 2026-11.msj not found next to the project", True, ""))
+            raise SystemExit
+
+        f1, f2, exp = share / "colony.mousehub.json", share / "second.mousehub.json", tmp / "export.csv"
+        fake = FakeGui(window.gui, api)
+        window.gui = fake
+        g = type(api).pick_open.__globals__   # the module namespace Api runs in (it is "__main__" when started as  python host/app.py)
+        api._test = {"save": [str(f1)], "open": [str(MSJ)]}
+
+        # --- A0: the Open button itself (button -> JS -> Python -> pywebview's real dialog validation -> our file)
+        r = run_js(window, """
+            document.getElementById('btnOpen').click();
+            for (let i = 0; i < 60 && !(MH.app.S.colony && MH.app.S.colony.cages.length); i++) await new Promise(r => setTimeout(r, 200));
+            R.cages = MH.app.S.colony ? MH.app.S.colony.cages.length : 0; R.overlay = !!document.querySelector('.overlay');""")
+        check("the Open button shows the native dialog (valid file filter) and loads the chosen file", r["cages"] == 127 and not r["overlay"] and fake.calls and fake.calls[0]["kind"] == "open"
+              and fake.calls[0]["file_types"] == tuple(g["TYPES"]), (r, fake.calls))
+        r = run_js(window, "const x = await window.pywebview.api.pick_open(); R.ok = x.ok; R.path = x.path;")
+        check("cancelling the Open dialog is not an error", r["ok"] is True and r["path"] is None, r)
+
+        # a broken filter must be REPORTED, not swallowed (this is what hid the original bug)
+        good = g["TYPES"]
+        g["TYPES"] = ("Bad / filter (*.json)",)
+        try:
+            r = run_js(window, """
+                document.getElementById('btnOpen').click(); await new Promise(r => setTimeout(r, 900));
+                const ov = document.querySelector('.overlay'); R.title = ov && ov.querySelector('h3') && ov.querySelector('h3').textContent; R.text = ov ? ov.innerText : '';
+                if (ov) [...ov.querySelectorAll('button')].forEach(b => b.click());""")
+        finally:
+            g["TYPES"] = good
+        check("a failing native dialog is shown to the user instead of doing nothing", r["title"] == "Cannot show the Open dialog" and "not a valid file filter" in r["text"], r)
+        run_js(window, "const o = document.querySelector('.overlay'); if (o) o.remove(); R.x = 1;")
+
+        # --- A: import the real .msj, edit, Save -> asks where (Save as), file + lock appear on the "share"
+        r = run_js(window, f"""
+            await MH.files.openPath({json.dumps(str(MSJ))});
+            R.cages = MH.app.S.colony.cages.length; R.pathAfterMsj = MH.app.S.path; R.dirty0 = MH.app.S.dirty;
+            const cid = MH.app.S.colony.cages.find(c => c.type === 'female').id;
+            MH.ops.addMouse(MH.app.S.colony, cid, {{tag: 'ST1', sex: 'F', dob: '2026-09-01', genotype: 'WT'}}); MH.app.after('selftest edit');
+            R.dirty1 = MH.app.S.dirty; R.cid = cid;
+            R.bannerBefore = document.getElementById('banner').innerText;
+            document.getElementById('btnSave').click();          // the real Save button: no path yet -> native Save dialog -> file written
+            for (let i = 0; i < 40 && !MH.app.S.path; i++) await new Promise(r => setTimeout(r, 150));
+            await new Promise(r => setTimeout(r, 300));
+            R.path = MH.app.S.path; R.dirty2 = MH.app.S.dirty; R.banner = document.getElementById('banner').innerText; R.overlay = !!document.querySelector('.overlay');""")
+        check("real .msj opens in the native window (127 cages) and has no save path yet", (r["cages"], r["pathAfterMsj"], r["dirty0"]) == (127, None, False), r)
+        check("the banner warned 'Not saved yet' before, and is gone after Save", "Not saved yet" in r["bannerBefore"] and "Not saved yet" not in r["banner"] and not r["overlay"], r)
+        check("Save on an imported .msj asks where, writes the file, takes the lock", f1.exists() and Path(str(f1) + ".lock").exists() and r["path"] == str(f1) and r["dirty2"] is False, r)
+        saved = json.loads(f1.read_text(encoding="utf-8"))
+        check("saved file is MouseHub JSON with who/when stamped in", saved["format"] == "mousehub" and saved["meta"]["revision"] == 1 and saved["meta"]["savedBy"], saved.get("meta"))
+        check("the added mouse is in the saved file", any(m["tag"] == "ST1" for c in saved["cages"] for m in c["mice"]))
+        check("banner shows the path and that you hold the file", str(f1) in r["banner"] and "you hold the file" in r["banner"], r["banner"])
+        lock = json.loads(Path(str(f1) + ".lock").read_text())
+        check("lock file names you and this computer", lock["user"] == api._cfg.user and lock["app"] == "MouseHub", lock)
+
+        # --- B: second edit + plain Save in place (no dialog), revision increments, nothing left behind
+        r = run_js(window, """
+            const S = MH.app.S; MH.ops.addMouse(S.colony, S.colony.cages.find(c => c.type === 'female').id, {tag: 'ST2', sex: 'M', dob: '2026-09-01'}); MH.app.after('2');
+            await MH.files.save(); await new Promise(r => setTimeout(r, 300)); R.dirty = S.dirty; R.status = document.getElementById('status').textContent;""")
+        saved = json.loads(f1.read_text(encoding="utf-8"))
+        check("second Save writes in place (revision 2, no new dialog)", saved["meta"]["revision"] == 2 and any(m["tag"] == "ST2" for c in saved["cages"] for m in c["mice"]) and r["dirty"] is False, r)
+        check("no temp files left on the share", not list(share.glob(".*tmp*")))
+
+        # --- B2: Ctrl+S saves (even while a text box has the focus)
+        r = run_js(window, """
+            const S = MH.app.S; MH.ops.addMouse(S.colony, S.colony.cages.find(c => c.type === 'female').id, {tag: 'ST4', sex: 'F', dob: '2026-09-01'}); MH.app.after('ctrl+s');
+            R.dirtyBefore = S.dirty; document.getElementById('q').focus();
+            window.dispatchEvent(new KeyboardEvent('keydown', {key: 's', ctrlKey: true, bubbles: true, cancelable: true}));
+            await new Promise(r => setTimeout(r, 800)); R.dirtyAfter = S.dirty;""")
+        saved = json.loads(f1.read_text(encoding="utf-8"))
+        check("Ctrl+S saves in place (revision 3), even with the search box focused", r["dirtyBefore"] and not r["dirtyAfter"] and saved["meta"]["revision"] == 3 and any(m["tag"] == "ST4" for c in saved["cages"] for m in c["mice"]), r)
+
+        # --- C: a teammate holds the second file -> opens read-only; edits are refused; lock released by closing the first file
+        shutil.copy(f1, f2)
+        ben = storage.FileLock(f2, user="Ben", host="LAB-PC-2")
+        check("teammate takes the lock on file 2", ben.acquire()["ok"])
+        sha_before = storage.sha256_file(f2)
+        r = run_js(window, f"""
+            await MH.files.openPath({json.dumps(str(f2))});
+            const S = MH.app.S; R.ro = S.readOnly; R.holder = S.holder && S.holder.user; R.banner = document.getElementById('banner').innerText;
+            R.saveDisabled = document.getElementById('btnSave').disabled;
+            try {{ MH.ops.addMouse(S.colony, S.colony.cages[0].id, {{tag: 'NOPE', sex: 'F', dob: '2026-09-01'}}); R.edit = 'allowed'; }} catch (e) {{ R.edit = e.message; }}
+            await MH.files.save(); R.dirty = S.dirty;""")
+        check("file held by Ben opens read-only and names Ben", r["ro"] is True and r["holder"] == "Ben" and "Ben" in r["banner"] and "Read-only" in r["banner"], r)
+        check("read-only: Save disabled, edits refused with a clear message", r["saveDisabled"] is True and "read-only" in r["edit"] and r["dirty"] is False, r)
+        check("read-only: file on the share untouched", storage.sha256_file(f2) == sha_before)
+        check("opening another file released our lock on the first one", not Path(str(f1) + ".lock").exists())
+        ben.release()
+        r = run_js(window, "await MH.files.retry(false, true); const S = MH.app.S; R.ro = S.readOnly; R.banner = document.getElementById('banner').innerText;")
+        check("when Ben closes it, Retry gets the lock and reloads", r["ro"] is False and "you hold the file" in r["banner"] and json.loads(Path(str(f2) + ".lock").read_text())["user"] == api._cfg.user, r)
+
+        # --- D: someone changes the file behind our back -> conflict dialog, overwrite keeps their version in backups/
+        f2.write_text(json.dumps({**json.loads(f2.read_text(encoding="utf-8")), "external_marker": "TEAMMATE"}), encoding="utf-8")
+        r = run_js(window, """
+            const S = MH.app.S; MH.ops.addMouse(S.colony, S.colony.cages.find(c => c.type === 'female').id, {tag: 'ST3', sex: 'F', dob: '2026-09-01'}); MH.app.after('3');
+            await MH.files.save(); await new Promise(r => setTimeout(r, 400));
+            const ov = document.querySelector('.overlay h3'); R.title = ov && ov.textContent; R.dirty = S.dirty;""")
+        check("changed-on-drive save is refused with a conflict dialog", r["title"] == "The file changed on the drive" and r["dirty"] is True and "TEAMMATE" in f2.read_text(encoding="utf-8"), r)
+        run_js(window, "[...document.querySelectorAll('.overlay button')].find(b => b.textContent.startsWith('Overwrite')).click(); await new Promise(r => setTimeout(r, 800));")
+        bak = list((share / "backups").glob("second.mousehub_*.json"))
+        check("overwrite works and the teammate's version is kept in backups/", "TEAMMATE" not in f2.read_text(encoding="utf-8") and any("TEAMMATE" in b.read_text(encoding="utf-8") for b in bak), bak)
+
+        # --- E: lock taken over while we were away -> next poll flips to read-only and offers Save as copy
+        sess = api._sessions[str(f2)]
+        storage.atomic_write(Path(str(f2) + ".lock"), json.dumps({"token": "someone-else", "user": "Cara", "host": "LAB-PC-3", "pid": 1, "app": "MouseHub", "since": "2026-11-06T12:00:00+00:00"}).encode())
+        if not sess.lock.heartbeat():
+            sess.lost = True
+        r = run_js(window, "await MH.files.poll(); const S = MH.app.S; R.ro = S.readOnly; R.lost = S.lockLost; R.banner = document.getElementById('banner').innerText; R.saveDisabled = document.getElementById('btnSave').disabled;")
+        check("lost lock is detected: read-only, 'you lost the lock', Save as copy offered", r["ro"] and r["lost"] and "lost the lock" in r["banner"] and "Save as copy" in r["banner"] and r["saveDisabled"], r)
+        os.unlink(str(f2) + ".lock")
+
+        # --- F: local recovery copy: autosave while dirty, offered on next start, restores the unsaved edit
+        r = run_js(window, f"""
+            await MH.files.openPath({json.dumps(str(f2))}, {{force: true}});
+            const S = MH.app.S; R.ro = S.readOnly;
+            MH.ops.addMouse(S.colony, S.colony.cages.find(c => c.type === 'female').id, {{tag: 'UNSAVED9', sex: 'F', dob: '2026-09-01'}}); MH.app.after('4');
+            await MH.files.autosaveNow();""")
+        check("autosave keeps a recovery copy of unsaved work on THIS computer", len(storage.autosave_list()) == 1 and not r["ro"], storage.autosave_list())
+        check("the page reports 'unsaved changes' to Python (used by the quit-without-saving prompt)", api._dirty is True, api._dirty)
+        r = run_js(window, """
+            await MH.files.checkRecovery(); await new Promise(r => setTimeout(r, 300));
+            R.title = (document.querySelector('.overlay h3') || {}).textContent;
+            [...document.querySelectorAll('.overlay button')].find(b => b.textContent === 'Recover').click(); await new Promise(r => setTimeout(r, 1200));
+            const S = MH.app.S; R.has = S.colony.cages.some(c => c.mice.some(m => m.tag === 'UNSAVED9')); R.dirty = S.dirty; R.ro = S.readOnly;""")
+        check("recovery prompt offered and restores the unsaved edit (still unsaved, file still locked by us)", r["title"] == "Recover unsaved work?" and r["has"] and r["dirty"] and not r["ro"], r)
+        run_js(window, "await MH.files.save(); await new Promise(r => setTimeout(r, 400));")
+        check("saving after recovery clears the recovery copy", storage.autosave_list() == [] and "UNSAVED9" in f2.read_text(encoding="utf-8"), storage.autosave_list())
+        check("…and the unsaved-changes flag goes back to false", api._dirty is False, api._dirty)
+
+        # --- G: exports go through the native Save dialog (not the browser Downloads folder); settings round-trip
+        api._test["save"] = [str(exp)]
+        run_js(window, "MH.dom.download('mice.csv', 'a,b\\n1,2'); await new Promise(r => setTimeout(r, 600));")
+        check("CSV/ICS export writes where the native dialog says", exp.exists() and exp.read_text(encoding="utf-8") == "a,b\n1,2", exp.exists())
+        r = run_js(window, "const i = await window.pywebview.api.set_config({user_name: 'Selftest Anna', smb_url: 'smb://srv/lab'}); R.user = i.user; R.smb = i.config.smb_url;")
+        check("settings (name, smb address) are stored per computer", (r["user"], r["smb"]) == ("Selftest Anna", "smb://srv/lab"), r)
+
+        r = run_js(window, """
+            MH.theme.set('dark'); await new Promise(r => setTimeout(r, 500)); R.a1 = document.documentElement.dataset.theme; R.bg1 = getComputedStyle(document.body).backgroundColor;
+            MH.theme.set('light'); await new Promise(r => setTimeout(r, 500)); R.a2 = document.documentElement.dataset.theme; R.bg2 = getComputedStyle(document.body).backgroundColor;""")
+        check("light / dark theme switch works in the real window and is remembered per computer", r["a1"] == "dark" and r["a2"] == "light" and r["bg1"] != r["bg2"] and api._cfg.data["theme"] == "light", (r, api._cfg.data.get("theme")))
+
+        r = run_js(window, "MH.files.settings(); await new Promise(r => setTimeout(r, 300)); const ov = document.querySelector('.overlay'); R.text = ov ? ov.innerText : ''; if (ov) ov.remove(); R.x = 1;")
+        check("Settings explains what 'old versions to keep' means and names the real backups folder", "Old versions to keep" in r["text"] and "oldest are deleted" in r["text"] and str(f2.parent / "backups") in r["text"], (str(f2.parent / "backups"), r["text"]))
+
+        # --- H: weighing on the trackpad (a SIMULATED trackpad; the real one needs a Mac). Real window + real JS + real polling through the bridge.
+        r = run_js(window, """
+            const api = window.pywebview.api, S = MH.app.S;
+            MH.files.state.info = await api.set_config({scale_hold_s: 1, scale_tol_g: 2, scale_factor: 1});     // short hold so the test is quick
+            const cage = S.colony.cages.find(c => c.mice.length >= 2 && c.mice.every(m => m.tag));
+            R.cid = cage.id; R.uids = cage.mice.slice(0, 2).map(m => m.uid); R.possible = MH.scale.possible();
+            S.open.add(cage.id); MH.app.renderAll();
+            const btn = [...document.querySelectorAll('.cage[data-cage] .detail .bar .mini')].find(b => b.textContent === '⚖ Weigh');
+            R.hasButton = !!btn; R.weightHeader = [...document.querySelectorAll('.cage[data-cage] .detail th')].some(t => t.textContent === 'Weight');
+            btn.click(); await new Promise(r => setTimeout(r, 900));
+            const ov = document.querySelector('.overlay'); R.title = ov && ov.querySelector('h3').textContent; R.sim = ov && /SIMULATED/.test(ov.innerText) && ov.querySelector('.wg-sim').style.display !== 'none';
+            R.rows = ov ? ov.querySelectorAll('.wg-list tbody tr').length : 0; R.step0 = ov && ov.querySelector('.wg-step').textContent;""")
+        check("the cage has a ⚖ Weigh button and a Weight column; it opens the weighing window with the trackpad (marked SIMULATED)",
+              r["possible"] and r["hasButton"] and r["weightHeader"] and "Weigh on trackpad" in (r["title"] or "") and r["sim"] and r["rows"] >= 2 and "Rest one finger" in (r["step0"] or ""), r)
+        cid, (u1, u2) = r["cid"], r["uids"]
+        r = run_js(window, f"""
+            const api = window.pywebview.api, S = MH.app.S, sleep = ms => new Promise(r => setTimeout(r, ms)), step = () => document.querySelector('.overlay .wg-step').textContent;
+            const waitFor = async (fn, ms = 25000) => {{ const t0 = Date.now(); while (Date.now() - t0 < ms) {{ if (fn()) return true; await sleep(100); }} return false; }};
+            const mouse = uid => MH.ops.locate(S.colony, uid).mouse, sim = m => m.weightRecords.some(w => w.source === 'simulated');
+            const numEl = document.querySelector('.overlay .wg-num'); window.__seen = []; new MutationObserver(() => window.__seen.push(numEl.textContent)).observe(numEl, {{childList: true, characterData: true, subtree: true}});
+            await api.scale_sim(true, 12); R.zeroed = await waitFor(() => /Zeroed/.test(step())); R.afterFinger = step();
+            await api.scale_sim(true, 37);                           // 25 g on top of the finger, steady
+            R.got1 = await waitFor(() => sim(mouse({json.dumps(u1)})));
+            const m1 = mouse({json.dumps(u1)}); R.w1 = m1.weightRecords[m1.weightRecords.length - 1]; R.n1 = m1.weightRecords.length;
+            R.afterFirst = step(); R.seen = window.__seen.slice();
+            await sleep(3000);                                       // the same mouse is still on the pad: nothing more must be recorded
+            R.m2Count = mouse({json.dumps(u2)}).weightRecords.length; R.dirty = S.dirty;
+            await api.scale_sim(true, 12); await waitFor(() => /Now put|Put the next/.test(step()));        // lifted off -> ready again
+            await api.scale_sim(true, 43.5);                         // second mouse, 31.5 g
+            R.got2 = await waitFor(() => sim(mouse({json.dumps(u2)})));
+            const m2 = mouse({json.dumps(u2)}); R.w2 = m2.weightRecords[m2.weightRecords.length - 1]; R.n2 = m2.weightRecords.length;
+            R.rowText = document.querySelector('.overlay .wg-list').innerText; R.undoLabel = MH.ops.history.undoLabel(); R.today = MH.dates.todayISO();
+            R.err = document.querySelector('.overlay .form-err').textContent; R.dbg = document.querySelector('.overlay .wg-dbg').textContent; R.stepNow = step();""", timeout=120)
+        w1, w2 = r.get("w1") or {}, r.get("w2") or {}
+        check("finger resting -> the pad is zeroed and asks for the mouse", "Zeroed" in r["afterFinger"], r["afterFinger"])
+        check("a steady 25 g (on top of the 12 g finger) is recorded by itself for the first mouse: 25.0 g with today's date, a time and source",
+              w1.get("weight") == "25.0" and w1.get("date") == r["today"] and len(w1.get("time", "")) == 5 and w1.get("source") == "simulated" and r["n1"] >= 1, r)
+        check("the live number showed ~25 g while weighing, and the window confirmed the recording", any(abs(float(x) - 25) < 1 for x in r["seen"]) and "recorded for" in r["afterFirst"], (r["seen"][-8:], r["afterFirst"]))
+        check("the same mouse left on the pad is NOT recorded a second time; the file is now marked unsaved", r["m2Count"] == r["n2"] - 1 and r["dirty"] is True, r)
+        check("lifting it off and putting the second mouse on records 31.5 g for the second mouse", w2.get("weight") == "31.5" and w2.get("source") == "simulated", r)
+        check("the list in the window shows both readings; each reading is an undo step", "25.0 g" in r["rowText"] and "31.5 g" in r["rowText"] and r["undoLabel"] == "Record weights", r["rowText"])
+        r = run_js(window, f"""
+            const S = MH.app.S, sleep = ms => new Promise(r => setTimeout(r, ms));
+            [...document.querySelectorAll('.overlay button')].find(b => b.textContent === 'Undo last').click(); await sleep(300);
+            const m2 = MH.ops.locate(S.colony, {json.dumps(u2)}).mouse; R.second = m2.weightRecords.some(w => w.weight === '31.5');
+            const m1 = MH.ops.locate(S.colony, {json.dumps(u1)}).mouse; R.first = m1.weightRecords.some(w => w.weight === '25.0' && w.source === 'simulated');
+            R.doneLabel = [...document.querySelectorAll('.overlay button')].find(b => b.textContent.startsWith('Done')).textContent;
+            [...document.querySelectorAll('.overlay button')].find(b => b.textContent.startsWith('Done')).click(); await sleep(600);
+            R.open = !!document.querySelector('.overlay');
+            const cell = [...document.querySelectorAll('.cage[data-cage] .detail td.wt')].map(td => td.textContent); R.cells = cell;""")
+        check("'Undo last' takes the second reading back out, the first stays", r["second"] is False and r["first"] is True, r)
+        check("Done closes the window and the Weight column of the cage shows the recorded weight", r["open"] is False and "25.0 g" in r["cells"] and r["doneLabel"].startswith("Done (1"), r)
+        check("closing the weighing window stops the trackpad", api._tp_obj is not None and api._tp_obj.running is False, api._tp_obj and api._tp_obj.running)
+
+        # the Records window of one mouse: ⚖ from trackpad adds a row to its weight grid, saved with "Save records"
+        r = run_js(window, f"""
+            const api = window.pywebview.api, S = MH.app.S, sleep = ms => new Promise(r => setTimeout(r, ms));
+            MH.forms.records(S, {json.dumps(u2)}, MH.app.after); await sleep(300);
+            const rec = document.querySelector('.overlay'); R.hasBtn = !!([...rec.querySelectorAll('button')].find(b => b.textContent.includes('from trackpad'))); 
+            [...rec.querySelectorAll('button')].find(b => b.textContent.includes('from trackpad')).click(); await sleep(900);
+            const waitFor = async (fn, ms = 25000) => {{ const t0 = Date.now(); while (Date.now() - t0 < ms) {{ if (fn()) return true; await sleep(100); }} return false; }};
+            const step = () => [...document.querySelectorAll('.overlay .wg-step')].pop().textContent;
+            await api.scale_sim(true, 10); R.zeroed = await waitFor(() => /Zeroed/.test(step())); await api.scale_sim(true, 36.4);
+            R.got = await waitFor(() => [...document.querySelectorAll('.overlay')].some(o => /recorded for/.test(o.innerText))); await sleep(200);
+            R.titles = [...document.querySelectorAll('.overlay h3')].map(x => x.textContent);
+            const top = [...document.querySelectorAll('.overlay')].pop(); R.topIsWeigh = /Weigh on trackpad/.test(top.querySelector('h3').textContent);
+            document.dispatchEvent(new KeyboardEvent('keydown', {{key: 'Escape', bubbles: true, cancelable: true}})); await sleep(300);
+            R.afterEsc = [...document.querySelectorAll('.overlay h3')].map(x => x.textContent);       // Esc closes only the weighing window, not the Records window under it
+            const rows = [...document.querySelectorAll('.overlay .tbl tbody tr')].map(tr => [...tr.querySelectorAll('input')].map(i => i.value).join('|')); R.rows = rows;
+            R.hasTime = [...document.querySelectorAll('.overlay th')].some(t => t.textContent === 'Time');
+            [...document.querySelector('.overlay').querySelectorAll('button')].find(b => b.textContent === 'Save records').click(); await sleep(400);
+            const m = MH.ops.locate(S.colony, {json.dumps(u2)}).mouse; R.saved = m.weightRecords[m.weightRecords.length - 1]; R.left = !!document.querySelector('.overlay');""")
+        check("Records window: has ⚖ from trackpad; the reading becomes a grid row with date | time | weight | via, and the grid has a Time column",
+              r["hasBtn"] and r["topIsWeigh"] and r["hasTime"] and any(x.endswith("|26.4|simulated") and x.count("|") == 3 for x in r["rows"]), r)
+        check("Esc closes only the window on top (the weighing window); the Records window with the new row stays", len(r["afterEsc"]) == 1 and "Records" in r["afterEsc"][0] and any("26.4" in x for x in r["rows"]), (r["afterEsc"], r["rows"]))
+        check("‘Save records’ stores the trackpad weight (26.4 g) with time and source", r["saved"]["weight"] == "26.4" and r["saved"].get("source") == "simulated" and len(r["saved"].get("time", "")) == 5 and r["left"] is False, r["saved"])
+        # the Breeding tab: ⚖ next to today's box of the dam's weight log fills the box AND the dam's own Weight records; one undo takes both back
+        r = run_js(window, """
+            const api = window.pywebview.api, S = MH.app.S, T = MH.tracker, sleep = ms => new Promise(r => setTimeout(r, ms)), today = MH.dates.todayISO();
+            const waitFor = async (fn, ms = 25000) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { if (fn()) return true; await sleep(100); } return false; };
+            const step = () => [...document.querySelectorAll('.overlay .wg-step')].pop().textContent, top = () => [...document.querySelectorAll('.overlay')].pop();
+            const cardOf = e => [...document.querySelectorAll('#main .card')].find(c => c.querySelector('.cageno').firstChild.textContent === e.short && c.querySelector('.tag').textContent.startsWith('#' + e.tag));
+            const btn = (root, txt) => [...root.querySelectorAll('button')].find(b => b.textContent === txt || b.textContent.startsWith(txt));
+            await api.scale_sim(false, 0);
+            S.tab = 'breeding'; MH.app.renderAll();
+            const ent = T.roster(S.colony).find(x => !x.gone && x.info && x.info.dam.uid && !x.manual); R.found = !!ent; R.tag = ent.tag; R.short = ent.short;
+            ent.rec.weightLog[today] = '19.0'; MH.app.renderAll();                       // a value typed earlier today
+            const uid = ent.info.dam.uid, mouse = () => MH.ops.locate(S.colony, uid).mouse, b0 = cardOf(ent).querySelector('.wt-scale'); R.hasBtn = !!b0; R.n0 = mouse().weightRecords.length;
+            S.dirty = false; b0.click(); await sleep(900);
+            R.title = top().querySelector('h3').textContent; R.sim = /SIMULATED/.test(top().innerText);
+            await api.scale_sim(true, 10); R.zeroed = await waitFor(() => /Zeroed/.test(step())); await api.scale_sim(true, 32.5);
+            R.got = await waitFor(() => ent.rec.weightLog[today] === '22.5'); await sleep(400);
+            R.log = ent.rec.weightLog[today]; R.n1 = mouse().weightRecords.length; R.rec = mouse().weightRecords[R.n1 - 1];
+            R.box = cardOf(ent).querySelector('.wt-today input').value; R.status = document.getElementById('status').textContent; R.dirty = S.dirty;
+            btn(top(), 'Undo last').click(); await sleep(400);
+            R.logUndo = ent.rec.weightLog[today]; R.nUndo = mouse().weightRecords.length; R.boxUndo = cardOf(ent).querySelector('.wt-today input').value;
+            btn(top(), 'Close').click(); await sleep(500); R.closed = !document.querySelector('.overlay');
+            // a dam that is only a record (not a mouse in the colony): the log is filled, nothing else
+            T.addManualDam(S.colony, ent.strain, 'ZZ9', 'T9', ''); MH.app.renderAll();
+            const man = T.roster(S.colony).find(x => x.manual && x.tag === 'T9'); const b1 = cardOf(man).querySelector('.wt-scale'); R.hasBtnMan = !!b1;
+            await api.scale_sim(false, 0); b1.click(); await sleep(900);
+            await api.scale_sim(true, 10); await waitFor(() => /Zeroed/.test(step())); await api.scale_sim(true, 33);
+            R.gotMan = await waitFor(() => man.rec.weightLog[today] === '23.0'); await sleep(300);
+            R.manLog = man.rec.weightLog[today]; R.manStatus = document.getElementById('status').textContent;
+            btn(top(), 'Done').click(); await sleep(500); T.removeEntry(S.colony, man); MH.app.renderAll(); await api.scale_sim(false, 0);""", timeout=150)
+        rec = r.get("rec") or {}
+        check("Breeding tab: a dam's weight log has a ⚖ button; it opens the weighing window for her", r["found"] and r["hasBtn"] and "Weigh on trackpad" in r["title"] and f"#{r['tag']}" in r["title"] and r["sim"], r)
+        check("the reading (22.5 g) fills today's box (replacing the 19.0 typed earlier) and the file is marked unsaved", r["zeroed"] and r["log"] == "22.5" and r["box"] == "22.5" and r["dirty"] is True, r)
+        check("…and is also recorded in the dam's own Weight records with date, time and source", r["n1"] == r["n0"] + 1 and rec.get("weight") == "22.5" and len(rec.get("time", "")) == 5 and rec.get("source") == "simulated" and "recorded" in r["status"], (rec, r["status"]))
+        check("‘Undo last’ brings back the 19.0 in the box and takes the record out of the dam's Weight records", r["logUndo"] == "19.0" and r["boxUndo"] == "19.0" and r["nUndo"] == r["n0"] and r["closed"], r)
+        check("a dam that is only a record (not a mouse in the colony) gets the reading in her weight log, and the status says so", r["hasBtnMan"] and r["manLog"] == "23.0" and "weight log only" in r["manStatus"], r)
+        # --- L: Breeding card — weight log shows 7 days, today's box has no ▲▼ arrows and ignores the wheel; the stage selector (no plug/preg · plug+ · preg · kids+) sits above the weights
+        r = run_js(window, """
+            const S = MH.app.S, T = MH.tracker, D = MH.dates, sleep = ms => new Promise(r => setTimeout(r, ms)), today = D.todayISO();
+            const cardOf = e => [...document.querySelectorAll('#main .card')].find(c => c.querySelector('.cageno').firstChild.textContent === e.short && c.querySelector('.tag').textContent.startsWith('#' + e.tag));
+            S.tab = 'breeding'; MH.app.renderAll();
+            const ent = T.roster(S.colony).find(x => !x.gone && x.info && !x.manual && !x.rec.timed); R.found = !!ent;
+            const reset = () => { Object.assign(ent.rec, { follow: false, plugSeen: false, preg: false, kids: false, plugFollow: false, folded: false }); MH.app.renderAll(); return cardOf(ent); };
+            const on = c => [...c.querySelectorAll('.stage .stg.on')].map(b => b.textContent), click = (c, txt) => [...c.querySelectorAll('.stage .stg')].find(b => b.textContent === txt).click();
+            const bg = () => cardOf(ent).style.background;
+            let card = reset();
+            R.cells = card.querySelectorAll('.wtrack .wt-cell').length; R.first = card.querySelector('.wtrack .wt-cell').firstChild.textContent; R.wantFirst = D.fmtMD(D.addDays(today, -6));
+            R.last = card.querySelector('.wtrack .wt-cell:last-of-type').classList.contains('wt-today');
+            const inp = card.querySelector('.wt-today input'); R.nospinClass = inp.classList.contains('nospin');
+            R.spin = getComputedStyle(inp).appearance;                       // 'textfield' = no ▲▼ arrows (a plain number box has 'auto')
+            const plain = document.createElement('input'); plain.type = 'number'; document.body.append(plain); R.plainSpin = getComputedStyle(plain).appearance; plain.remove();
+            inp.value = '20.5'; inp.focus(); R.focusedBefore = document.activeElement === inp;
+            inp.dispatchEvent(new WheelEvent('wheel', { deltaY: -120, bubbles: true, cancelable: true }));
+            R.focusedAfter = document.activeElement === inp; R.valueAfter = inp.value;
+            R.kids = [...card.children].map(c => c.className.split(' ')[0]);
+            R.labels = [...card.querySelectorAll('.stage .stg')].map(b => b.textContent); R.on0 = on(card);
+            R.corner = [...card.querySelectorAll('.hd-right .badge')].map(b => b.textContent);
+            S.dirty = false; click(card, 'plug+'); card = cardOf(ent);
+            R.plug = { on: on(card), flags: [ent.rec.plugSeen, ent.rec.preg, ent.rec.kids], bg: bg(), dirty: S.dirty };
+            click(card, 'preg'); R.both = { on: on(cardOf(ent)), flags: [ent.rec.plugSeen, ent.rec.preg, ent.rec.kids], bg: bg() };
+            click(cardOf(ent), 'kids+'); R.kidsToo = { on: on(cardOf(ent)), bg: bg() };
+            click(cardOf(ent), 'kids+'); click(cardOf(ent), 'preg'); click(cardOf(ent), 'plug+'); R.cleared = { on: on(cardOf(ent)), flags: [ent.rec.plugSeen, ent.rec.preg, ent.rec.kids], bg: bg() };
+            click(cardOf(ent), 'preg'); click(cardOf(ent), 'no plug/preg'); R.none = { on: on(cardOf(ent)), flags: [ent.rec.plugSeen, ent.rec.preg, ent.rec.kids], bg: bg() };
+            ent.rec.follow = true; ent.rec.preg = true; ent.rec.kids = true; MH.app.renderAll(); R.colours = bg();
+            ent.rec.follow = false; ent.rec.preg = true; ent.rec.kids = false; MH.app.renderAll(); R.pregOnly = bg();
+            card = reset(); ent.rec.folded = true; MH.app.renderAll(); const st = cardOf(ent).querySelector('.stage'); R.foldedVisible = !!st && st.offsetParent !== null && !!st.querySelector('.stg');
+            card = reset(); if (!ent.rec.sections.includes('plug')) ent.rec.sections.push('plug'); const oldPlug = ent.rec.plugDate; ent.rec.plugDate = ''; MH.app.renderAll(); card = cardOf(ent);
+            const pf = [...card.querySelectorAll('label.fld')].find(l => l.textContent.startsWith('plug E0.5')).querySelector('input'); pf.value = '11/1'; pf.dispatchEvent(new Event('change', { bubbles: true })); await sleep(200);
+            R.dateToPlug = { plugDate: ent.rec.plugDate, plugSeen: ent.rec.plugSeen, on: on(cardOf(ent)) };
+            ent.rec.plugDate = oldPlug; reset();""", timeout=60)
+        check("Breeding card: the weight log shows 7 days (the 6 days before today + today); today is the last box", r["found"] and r["cells"] == 7 and r["first"] == r["wantFirst"] and r["last"], r)
+        check("today's weight box has no ▲▼ arrows, and the mouse wheel over it drops the focus instead of changing the number", r["nospinClass"] and r["spin"] == "textfield" and r["plainSpin"] != "textfield" and r["focusedBefore"] and not r["focusedAfter"] and r["valueAfter"] == "20.5", r)
+        check("the stage selector sits between the card body and the weights, with the four choices; with nothing set, ‘no plug/preg’ is lit", r["kids"].index("stage") == r["kids"].index("wtrack") - 1 and r["kids"].index("card-body") < r["kids"].index("stage") and r["labels"] == ["no plug/preg", "plug+", "preg", "kids+"] and r["on0"] == ["no plug/preg"], (r["kids"], r["labels"], r["on0"]))
+        check("the corner keeps only the general buttons (male, follow, plug f/u): no preg / kids badges any more", any("follow" in t for t in r["corner"]) and any("plug f/u" in t for t in r["corner"]) and not any(t in ("preg", "🟣 preg") or "kids" in t for t in r["corner"]), r["corner"])
+        check("plug+ on its own: lit, file marked unsaved, and the card keeps its colour (plug+ has none)", r["plug"]["on"] == ["plug+"] and r["plug"]["flags"] == [True, False, False] and r["plug"]["bg"] == "" and r["plug"]["dirty"] is True, r["plug"])
+        check("plug+ and preg can be on together, and the card turns purple", r["both"]["on"] == ["plug+", "preg"] and r["both"]["flags"] == [True, True, False] and "237, 233, 254" in r["both"]["bg"], r["both"])
+        check("adding kids+ keeps the colour rule: purple corner, green card", r["kidsToo"]["on"] == ["plug+", "preg", "kids+"] and "220, 252, 231" in r["kidsToo"]["bg"] and "196, 181, 253" in r["kidsToo"]["bg"], r["kidsToo"])
+        check("clicking a lit stage again switches it off; all three off lights ‘no plug/preg’ and the colour goes", r["cleared"]["on"] == ["no plug/preg"] and r["cleared"]["flags"] == [False, False, False] and r["cleared"]["bg"] == "", r["cleared"])
+        check("‘no plug/preg’ switches plug+, preg and kids+ off in one go", r["none"]["on"] == ["no plug/preg"] and r["none"]["flags"] == [False, False, False] and r["none"]["bg"] == "", r["none"])
+        check("the colour rule is unchanged: follow + preg + kids → yellow corner, green card; preg alone → purple card", "253, 230, 138" in r["colours"] and "220, 252, 231" in r["colours"] and r["pregOnly"] != "" and "237, 233, 254" in r["pregOnly"], (r["colours"], r["pregOnly"]))
+        check("the stage selector stays visible when the card is folded (like the weights)", r["foldedVisible"], r)
+        check("typing a plug date in the Plug section lights plug+", r["dateToPlug"]["plugSeen"] is True and r["dateToPlug"]["plugDate"].endswith("-11-01") and "plug+" in r["dateToPlug"]["on"], r["dateToPlug"])
+        # --- M: Breeding card, Pups — "Update cage" sends the record's DOB / number to the cage's litter (asks first, one undo); "remove litter from cage" when the record has no pups
+        r = run_js(window, """
+            const S = MH.app.S, T = MH.tracker, D = MH.dates, O = MH.ops, sleep = ms => new Promise(r => setTimeout(r, ms));
+            const cardOf = e => [...document.querySelectorAll('#main .card')].find(c => c.querySelector('.cageno').firstChild.textContent === e.short && c.querySelector('.tag').textContent.startsWith('#' + e.tag));
+            const top = () => [...document.querySelectorAll('.overlay')].pop(), btn = (root, txt) => [...root.querySelectorAll('button')].find(b => b.textContent === txt);
+            S.tab = 'breeding'; MH.app.renderAll();
+            const ent = T.roster(S.colony).find(x => !x.gone && x.info && !x.manual && !x.rec.timed && x.info.dam.litter && x.info.dam.litter.uid && O.cageById(S.colony, x.cageId).litters.length === 1); R.found = !!ent;
+            const litters = () => O.cageById(S.colony, ent.cageId).litters, lit = () => litters().find(x => x.uid === ent.info.dam.litter.uid);
+            const was = { dob: lit().dob, count: lit().count }, n0 = litters().length; R.was = was;
+            const warn = () => cardOf(ent).querySelector('.warn'), warnBtns = () => (warn() ? [...warn().querySelectorAll('button')].map(b => b.textContent) : []), badge = () => !!cardOf(ent).querySelector('.warn-badge');
+            O.history.reset(); if (!ent.rec.sections.includes('pups')) ent.rec.sections.push('pups'); ent.rec.folded = false;
+            ent.rec.pupsDob = was.dob; ent.rec.pupsBorn = ent.rec.pupsCurrent = String(was.count); MH.app.renderAll(); R.synced = { btns: warnBtns(), badge: badge() };
+            const newDob = D.addDays(was.dob, 1), newCount = was.count + 2; R.newDob = newDob; R.newCount = newCount;
+            ent.rec.pupsDob = newDob; ent.rec.pupsBorn = ent.rec.pupsCurrent = String(newCount); MH.app.renderAll(); R.btns = warnBtns(); R.badge = badge();
+            S.dirty = false; btn(warn(), 'Update cage').click(); await sleep(200);
+            R.dlg = { title: top().querySelector('h3').textContent, text: top().querySelector('p').textContent };
+            btn(top(), 'Cancel').click(); await sleep(200); R.cancelled = { dob: lit().dob, count: lit().count, dirty: S.dirty, open: !!top(), undo: O.history.canUndo() };
+            btn(warn(), 'Update cage').click(); await sleep(200); btn(top(), 'Update cage').click(); await sleep(400);
+            R.done = { dob: lit().dob, count: lit().count, dirty: S.dirty, btns: warnBtns(), badge: badge(), status: document.getElementById('status').textContent, undo: O.history.undoLabel(), src: ent.rec.src.pups };
+            MH.app.undo(); await sleep(300); R.undone = { dob: lit().dob, count: lit().count, btns: warnBtns(), recDob: ent.rec.pupsDob };
+            ent.rec.src.pups = was.dob;                                       // a record that is in step with the cage again (what a normal record looks like)
+            ent.rec.pupsDob = ''; ent.rec.pupsBorn = ''; ent.rec.pupsCurrent = ''; ent.rec.sections = ent.rec.sections.filter(k => k !== 'pups'); MH.app.renderAll();
+            R.closedSection = { warn: !!warn(), badge: badge() };
+            cardOf(ent).querySelector('.warn-badge').click(); await sleep(300); R.reopened = { btns: warnBtns(), section: ent.rec.sections.includes('pups') };
+            S.dirty = false; btn(warn(), 'remove litter from cage').click(); await sleep(200);
+            R.rmDlg = { title: top().querySelector('h3').textContent, text: top().querySelector('p').textContent, danger: !!top().querySelector('.danger-btn') };
+            btn(top(), 'Delete litter').click(); await sleep(400);
+            R.removed = { n: litters().length, recDob: ent.rec.pupsDob, badge: badge(), warn: !!warn(), dirty: S.dirty, status: document.getElementById('status').textContent };
+            MH.app.undo(); await sleep(300); R.restored = { n: litters().length, dob: lit().dob, count: lit().count, badge: badge() };
+            ent.rec.pupsDob = was.dob; ent.rec.pupsBorn = ent.rec.pupsCurrent = String(was.count); MH.app.renderAll(); R.n0 = n0;""", timeout=60)
+        check("Breeding card, Pups: when the record equals the cage there is no warning; once they differ the warning offers ‘use cage data’ and ‘Update cage’ (and the corner shows ⚠ pups)", r["found"] and r["synced"] == {"btns": [], "badge": False} and r["btns"] == ["use cage data", "Update cage"] and r["badge"], r)
+        check("‘Update cage’ asks first (names the cage, the old and the new litter, says Ctrl+Z undoes it); Cancel changes nothing", r["dlg"]["title"] == "Update cage" and "Ctrl+Z" in r["dlg"]["text"] and "pups" in r["dlg"]["text"] and r["cancelled"] == {"dob": r["was"]["dob"], "count": r["was"]["count"], "dirty": False, "open": False, "undo": False}, r)
+        check("confirming puts the record's DOB and number into the cage's litter, marks the file unsaved, clears the warning and is one undo step", r["done"]["dob"] == r["newDob"] and r["done"]["count"] == r["newCount"] and r["done"]["dirty"] is True and r["done"]["btns"] == [] and not r["done"]["badge"] and "Updated the litter" in r["done"]["status"] and r["done"]["undo"] == "Edit litter" and r["done"]["src"] == r["newDob"], r)
+        check("Ctrl+Z puts the cage's litter back; the record keeps what you typed, so the warning returns", r["undone"]["dob"] == r["was"]["dob"] and r["undone"]["count"] == r["was"]["count"] and r["undone"]["btns"] == ["use cage data", "Update cage"] and r["undone"]["recDob"] == r["newDob"], r)
+        check("removed the Pups section (record empty): the corner ⚠ pups stays; clicking it reopens the section with ‘use cage data’ and ‘remove litter from cage’", r["closedSection"] == {"warn": False, "badge": True} and r["reopened"] == {"btns": ["use cage data", "remove litter from cage"], "section": True}, r)
+        check("‘remove litter from cage’ asks (red button, says Ctrl+Z undoes it); confirming deletes only that litter, the record stays empty, and undo brings it back", r["rmDlg"]["title"] == "Remove litter from cage" and r["rmDlg"]["danger"] and "Ctrl+Z" in r["rmDlg"]["text"] and r["removed"]["n"] == r["n0"] - 1 and r["removed"]["recDob"] == "" and not r["removed"]["badge"] and not r["removed"]["warn"] and r["removed"]["dirty"] is True and "Deleted the litter" in r["removed"]["status"] and r["restored"] == {"n": r["n0"], "dob": r["was"]["dob"], "count": r["was"]["count"], "badge": True}, r)
+        # --- I: the Rack tab (4th page): size in ⚙ Settings and in the tab, auto-place, move / swap, take out, undo, double-click, saved in the file
+        r = run_js(window, """
+            const S = MH.app.S, O = MH.ops, sleep = ms => new Promise(r => setTimeout(r, ms)), sz = () => { const g = O.rackConfig(S.colony); return { racks: g.racks, rows: g.rows, cols: g.cols }; };
+            const fld = txt => [...document.querySelectorAll('.overlay label.fld')].find(l => l.textContent.startsWith(txt)).querySelector('input'), okBtn = () => document.querySelector('.overlay .form-btns button.primary');
+            R.tabs = [...document.querySelectorAll('.tabs button')].map(b => b.textContent);
+            document.querySelector('.tabs button[data-tab=rack]').click(); await sleep(300);
+            R.racks0 = document.querySelectorAll('#main .rack').length; R.cells0 = document.querySelectorAll('#main .rcell').length; R.cfg0 = sz();
+            MH.files.settings(); await sleep(300);
+            R.setVals = [fld('Rack tab: number of racks').value, fld('Rack tab: rows').value, fld('Rack tab: columns').value];
+            fld('Rack tab: number of racks').value = '0'; okBtn().click(); await sleep(250);
+            R.badErr = document.querySelector('.overlay .form-err').textContent; R.stillOpen = !!document.querySelector('.overlay');
+            fld('Rack tab: number of racks').value = '2'; fld('Rack tab: rows').value = '5'; fld('Rack tab: columns').value = '4'; okBtn().click(); await sleep(700);
+            R.cfg1 = sz(); R.cells1 = document.querySelectorAll('#main .rcell').length; R.racks1 = document.querySelectorAll('#main .rack').length; R.undoLabel = O.history.undoLabel(); R.closed1 = !document.querySelector('.overlay');
+            [...document.querySelectorAll('#main .bar button')].find(b => /Rack size/.test(b.textContent)).click(); await sleep(300);
+            fld('Number of racks').value = '3'; fld('Rows per rack').value = '8'; fld('Columns per rack').value = '7'; okBtn().click(); await sleep(400);
+            R.cfg2 = sz(); R.cells2 = document.querySelectorAll('#main .rcell').length; R.closed2 = !document.querySelector('.overlay');""", timeout=90)
+        check("a 4th tab 'Rack' exists; the default is 3 racks of 8 x 7 = 168 places", r["tabs"] == ["Cages", "Breeding", "Archive", "Rack"] and r["racks0"] == 3 and r["cells0"] == 168 and r["cfg0"] == {"racks": 3, "rows": 8, "cols": 7}, r)
+        check("⚙ Settings has the rack size (shows 3 / 8 / 7); a bad number is refused in the dialog, which stays open", r["setVals"] == ["3", "8", "7"] and "Number of racks must be a whole number" in r["badErr"] and r["stillOpen"], r)
+        check("saving Settings with 2 racks of 5 x 4 redraws the Rack tab (2 racks, 40 places) and is one undo step", r["cfg1"] == {"racks": 2, "rows": 5, "cols": 4} and r["racks1"] == 2 and r["cells1"] == 40 and r["undoLabel"] == "Rack size" and r["closed1"], r)
+        check("the same size can be set on the Rack tab itself (‘Rack size…’)", r["cfg2"] == {"racks": 3, "rows": 8, "cols": 7} and r["cells2"] == 168 and r["closed2"], r)
+        r = run_js(window, """
+            const S = MH.app.S, O = MH.ops, sleep = ms => new Promise(r => setTimeout(r, ms)), lay = () => O.rackLayout(S.colony), status = () => document.getElementById('status').textContent;
+            const cellAt = (a, y, x) => document.querySelector(`#main .rcell[data-slot="${a},${y},${x}"]`);
+            R.n = S.colony.cages.length; const ab = [...document.querySelectorAll('#main .bar button')].find(b => /Auto-place/.test(b.textContent)); R.autoLabel = ab.textContent; ab.click(); await sleep(500);
+            R.placed = lay().at.size; R.cageCells = document.querySelectorAll('#main .rcell[data-cage]').length; R.statusAuto = status(); R.noAutoBtn = ![...document.querySelectorAll('#main .bar button')].some(b => /Auto-place/.test(b.textContent));
+            const c1 = lay().cageAt(1, 1, 1), c2 = lay().cageAt(1, 1, 2); let empty = null;
+            for (let a = 3; a >= 1 && !empty; a--) for (let y = 8; y >= 1 && !empty; y--) for (let x = 7; x >= 1 && !empty; x--) if (!lay().cageAt(a, y, x)) empty = [a, y, x];
+            R.c1 = c1.id; R.empty = empty; R.sameStrainOrder = c1.strain <= c2.strain;
+            cellAt(1, 1, 1).click(); await sleep(200); R.selText = document.querySelector('#right').innerText; R.selClass = cellAt(1, 1, 1).classList.contains('sel');
+            cellAt(...empty).click(); await sleep(400);
+            R.moved = !!lay().cageAt(...empty) && lay().cageAt(...empty).id === c1.id && lay().cageAt(1, 1, 1) === null; R.statusMove = status();
+            cellAt(1, 1, 2).click(); await sleep(200); cellAt(...empty).click(); await sleep(400);
+            R.swapped = lay().cageAt(...empty).id === c2.id && lay().cageAt(1, 1, 2).id === c1.id; R.statusSwap = status();
+            MH.app.undo(); await sleep(300); R.undone = lay().cageAt(...empty).id === c1.id && lay().cageAt(1, 1, 2).id === c2.id;
+            cellAt(...empty).click(); await sleep(200); [...document.querySelectorAll('#right button')].find(b => b.textContent === 'Take out of rack').click(); await sleep(400);
+            R.unplaced = lay().unplaced.map(c => c.id); R.rightText = document.querySelector('#right').innerText; R.cellGone = !cellAt(...empty).dataset.cage;
+            R.stillSel = !!document.querySelector('#right .rk-card');                                   // the cage stays selected after it was taken out
+            document.querySelector('#right .rk-chip').click(); await sleep(250); R.deselected = !document.querySelector('#right .rk-card');          // its chip toggles the selection
+            document.querySelector('#right .rk-chip').click(); await sleep(250); R.selAfterChip = !!document.querySelector('#right .rk-card') && document.querySelector('#right .rk-card').innerText.includes(c1.id);
+            cellAt(...empty).click(); await sleep(400);
+            R.replaced = lay().cageAt(...empty).id === c1.id && lay().unplaced.length === 0;
+            S.q = 'zzzz-nothing'; MH.app.renderAll(); R.dimmed = document.querySelectorAll('#main .rcell.dim').length; S.q = ''; MH.app.renderAll();
+            const target = lay().cageAt(1, 1, 3); cellAt(1, 1, 3).dispatchEvent(new MouseEvent('dblclick', { bubbles: true })); await sleep(400); R.tabAfter = S.tab; R.openCage = S.open.has(target.id);
+            document.querySelector('.tabs button[data-tab=rack]').click(); await sleep(300);
+            await MH.files.save(); await sleep(500); R.dirtyAfterSave = S.dirty;""", timeout=120)
+        check("Auto-place fills the racks with every cage (one place each) and the button goes away", r["placed"] == r["n"] and r["cageCells"] == r["n"] and r["noAutoBtn"] and "Auto-place" in r["autoLabel"] and "Placed" in r["statusAuto"], r)
+        check("click a cage -> it is selected (and shown on the right); click an empty place -> it moves there", r["selClass"] and r["c1"] in r["selText"] and r["moved"] and "→ Rack" in r["statusMove"], r)
+        check("click a cage, then another cage -> they swap; Ctrl+Z undoes the swap", r["swapped"] and "swapped" in r["statusSwap"] and r["undone"], r)
+        check("‘Take out of rack’ lists the cage under ‘Not placed’; clicking its chip and then an empty place puts it back", r["unplaced"] == [r["c1"]] and "NOT PLACED (1)" in r["rightText"].upper() and r["cellGone"] and r["stillSel"] and r["deselected"] and r["selAfterChip"] and r["replaced"], r)
+        check("search text fades the cages that do not match; double-click opens the cage in the Cages tab", r["dimmed"] == r["n"] and r["tabAfter"] == "cages" and r["openCage"], (r["dimmed"], r["n"], r["tabAfter"], r["openCage"]))
+        saved = json.loads(f2.read_text(encoding="utf-8"))
+        slots = {c["id"]: c.get("slot") for c in saved["cages"]}
+        check("Save writes the rack size and every cage's place into the shared file (and the file is clean again)",
+              [(x["name"], x["rows"], x["cols"]) for x in saved["settings"]["racks"]] == [("Rack 1", 8, 7), ("Rack 2", 8, 7), ("Rack 3", 8, 7)] and sum(1 for s in slots.values() if s) == r["n"] and slots[r["c1"]] == {"rack": r["empty"][0], "row": r["empty"][1], "col": r["empty"][2]} and r["dirtyAfterSave"] is False,
+              (saved.get("settings"), sum(1 for s in slots.values() if s), slots.get(r["c1"]), r["empty"]))
+
+        # --- K: each rack has its own name and labels (letters from any start, counted from either end); the cage shows where it stands
+        r = run_js(window, """
+            const S = MH.app.S, O = MH.ops, sleep = ms => new Promise(r => setTimeout(r, ms)), fire = el => { el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); };
+            const top = () => [...document.querySelectorAll('.overlay')].pop(), btn = (root, t) => [...root.querySelectorAll('button')].find(b => b.textContent === t);
+            document.querySelector('.tabs button[data-tab=rack]').click(); await sleep(300);
+            R.editBtns = document.querySelectorAll('#main .rack-hd button').length; document.querySelectorAll('#main .rack-hd button')[1].click(); await sleep(300);
+            let ov = top(); R.title = ov.querySelector('h3').textContent; const selects = [...ov.querySelectorAll('select')], inputs = [...ov.querySelectorAll('input')];
+            const starts = [...ov.querySelectorAll('label')].filter(l => l.textContent.startsWith('starts at')).map(l => l.querySelector('input'));
+            R.preview0 = ov.querySelector('.rk-prev').innerText;
+            inputs[0].value = 'Cold room'; fire(inputs[0]); selects[0].value = 'letters'; fire(selects[0]); starts[0].value = 'N'; fire(starts[0]); selects[3].value = 'rev'; fire(selects[3]);
+            R.preview = ov.querySelector('.rk-prev').innerText;
+            starts[0].value = '9'; fire(starts[0]); R.badErr = ov.querySelector('.form-err').textContent; btn(ov, 'Save').click(); await sleep(250); R.stillOpen = !!document.querySelector('.overlay');
+            starts[0].value = 'N'; fire(starts[0]); btn(ov, 'Save').click(); await sleep(500);
+            R.closed = !document.querySelector('.overlay'); const rack2 = document.querySelectorAll('#main .rack')[1];
+            R.rackName = rack2.querySelector('.rack-hd b').textContent; R.heads = [...rack2.querySelectorAll('.rh')].map(x => x.textContent); R.undoLabel = O.history.undoLabel();
+            const cage = O.rackLayout(S.colony).cageAt(2, 1, 7); R.cageId = cage.id; R.loc = O.rackLayout(S.colony).locationOf(cage).text;
+            R.cellTitle = document.querySelector(`#main .rcell[data-cage="${CSS.escape(cage.id)}"]`).title; R.rightText = (document.querySelector(`#main .rcell[data-cage="${CSS.escape(cage.id)}"]`).click(), await sleep(250), document.querySelector('#right').innerText);
+            MH.app.goToCage(cage.id); await sleep(400);
+            const el = document.querySelector(`[data-cage="${CSS.escape(cage.id)}"]`); R.chip = el.querySelector('.chip.loc').textContent; R.bar = [...el.querySelectorAll('.detail .bar button')].map(b => b.textContent).find(t => t.includes('📍'));
+            el.querySelector('.chip.loc').click(); await sleep(500); R.tabAfter = S.tab; R.selected = !!document.querySelector(`#main .rcell.sel[data-cage="${CSS.escape(cage.id)}"]`);
+            document.querySelector('.tabs button[data-tab=cages]').click(); S.q = 'cold room, slot 1n'; MH.app.renderAll(); R.found = [...document.querySelectorAll('.cage[data-cage]')].map(e => e.dataset.cage); S.q = ''; MH.app.renderAll();
+            const other = O.rackLayout(S.colony).cageAt(1, 1, 3); R.otherChip = document.querySelector(`[data-cage="${CSS.escape(other.id)}"] .chip.loc`).textContent;
+            document.querySelector('.tabs button[data-tab=rack]').click(); await sleep(200); await MH.files.save(); await sleep(500); R.dirty = S.dirty;""", timeout=120)
+        check("Rack ✎ Edit opens that rack's editor with a live preview of the names (numbers 1… by default)", r["editBtns"] == 3 and "Rack 2" in r["title"] and "Rows, top → bottom: 1 2 3 4 5 6 7 8" in r["preview0"], r)
+        check("typing only where the names start fills in the rest: letters from N, columns counted from the right (7 6 5 …); the preview says so",
+              "N O P Q R S T U" in r["preview"] and "Columns, left → right: 7 6 5 4 3 2 1" in r["preview"] and "Cold room, slot 7N" in r["preview"], r["preview"])
+        check("a bad start (letters starting at 9) is explained in the dialog and the dialog stays open", "start with a letter" in r["badErr"] and r["stillOpen"], r)
+        check("saving renames the rack and relabels its grid (rows N–U, columns 7→1); it is one undo step", r["closed"] and r["rackName"] == "Cold room" and r["heads"] == ["7", "6", "5", "4", "3", "2", "1", "N", "O", "P", "Q", "R", "S", "T", "U"] and r["undoLabel"] == "Edit rack", r)
+        check("the rightmost column of the top row is slot 1N — shown on the rack cell and in the selected-cage panel as 'Cold room, slot 1N'", r["loc"] == "Cold room, slot 1N" and "Cold room, slot 1N" in r["cellTitle"] and "Cold room, slot 1N" in r["rightText"], r)
+        check("the Cages page shows it: a 📍 chip on the cage row and a 📍 button in the opened cage; the chip opens the Rack page with the cage selected",
+              r["chip"] == "📍 Cold room · 1N" and r["bar"] == "📍 Cold room, slot 1N" and r["tabAfter"] == "rack" and r["selected"], r)
+        check("searching the Cages page for 'cold room, slot 1n' finds exactly that cage; a cage in Rack 1 shows 'Rack 1 · 1-1'-style names", r["found"] == [r["cageId"]] and r["otherChip"].startswith("📍 Rack 1 · "), (r["found"], r["cageId"], r["otherChip"]))
+        saved = json.loads(f2.read_text(encoding="utf-8")); rk = saved["settings"]["racks"][1]
+        check("Save writes the rack setup (name, label kinds, direction) into the shared file", r["dirty"] is False and rk["name"] == "Cold room" and rk["rowNames"]["kind"] == "letters" and rk["rowNames"]["start"] == "N" and rk["colNames"]["reverse"] is True, rk)
+
+        # --- J: the Archive tab: click a row -> mouse info (MouseJ's mouse info panel) with mother / father as links; follow the family tree
+        r = run_js(window, """
+            const S = MH.app.S, I = MH.info, sleep = ms => new Promise(r => setTimeout(r, ms)), txt = () => document.querySelector('#right').innerText;
+            document.querySelector('.tabs button[data-tab=archive]').click(); await sleep(500);
+            R.rightShown = getComputedStyle(document.querySelector('#right')).display !== 'none'; R.placeholder = txt(); R.heads = [...document.querySelectorAll('#main .tbl.arch th')].map(t => t.textContent);
+            const find = () => [...document.querySelectorAll('#main tr[data-uid]')].find(r => { const p = I.profile(S.colony, r.dataset.uid); return p && p.rec.m.tag && p.mother && p.mother.via === 'uid' && p.mother.m.sex === 'F' && p.mother.m.tag; });
+            let tr = find(); const uid = tr.dataset.uid, prof = I.profile(S.colony, uid); R.child = prof.rec.m.tag; R.mother = prof.mother.m.tag; R.motherUid = prof.mother.m.uid; R.uid = uid;
+            tr.querySelector('input[type=checkbox]').click(); await sleep(200);
+            R.afterTick = !document.querySelector('#main tr.viewing') && /Click a row/.test(txt()); R.selected = S.asel.has(uid);
+            tr = document.querySelector(`#main tr[data-uid="${uid}"]`); tr.querySelector('input[type=checkbox]').click(); await sleep(150);
+            tr = document.querySelector(`#main tr[data-uid="${uid}"]`); tr.click(); await sleep(300);
+            R.viewing = document.querySelector(`#main tr[data-uid="${uid}"]`).classList.contains('viewing'); R.panel1 = txt();
+            const mlink = [...document.querySelectorAll('#right .mi-par .lnk')].find(b => b.textContent.startsWith('#' + R.mother)); R.hasMotherLink = !!mlink; mlink.click(); await sleep(300);
+            R.panel2 = txt(); R.top2 = document.querySelector('#right .mi-tag').textContent; const back = [...document.querySelectorAll('#right button')].find(b => /back/.test(b.textContent)); R.hasBack = !!back; R.backText = back && back.textContent;
+            back.click(); await sleep(300); R.top3 = document.querySelector('#right .mi-tag').textContent; R.viewing3 = document.querySelector(`#main tr[data-uid="${uid}"]`).classList.contains('viewing');
+            const row = document.querySelector(`#main tr[data-uid="${uid}"]`), tl = [...row.querySelectorAll('td .lnk')]; R.tableLinks = tl.length;
+            tl[0].click(); await sleep(300); R.top4 = document.querySelector('#right .mi-tag').textContent; R.hasBack4 = !![...document.querySelectorAll('#right button')].find(b => /back to/.test(b.textContent));""", timeout=90)
+        check("Archive: the list has Mother / Father columns, and the info panel is on the right (hint shown until you click a row)", r["rightShown"] and "Click a row" in r["placeholder"] and "Mother" in r["heads"] and "Father" in r["heads"], r)
+        check("ticking a row's checkbox does not open the info (it is only for Restore / Edit)", r["afterTick"] and r["selected"], r)
+        check("clicking a row shows that mouse's info: ID, 'Sacrificed <date>', parents with the mother as a link", r["viewing"] and f"#{r['child']}" in r["panel1"] and "Sacrificed" in r["panel1"] and "PARENTS" in r["panel1"].upper() and r["hasMotherLink"], r["panel1"][:300])
+        check("clicking the mother opens her card (with ← back to the child); back returns", r["top2"] == f"#{r['mother']}" and r["hasBack"] and f"#{r['child']}" in r["backText"] and r["top3"] == f"#{r['child']}" and r["viewing3"], (r["top2"], r["backText"], r["top3"]))
+        check("the Mother / Father links in the list open that parent's card, with a way back to the child", r["tableLinks"] >= 1 and r["top4"].startswith("#") and r["top4"] != f"#{r['child']}" and r["hasBack4"], r)
+        run_js(window, "document.querySelector('.tabs button[data-tab=cages]').click(); R.x = 1;")
+
+        # without a trackpad the window explains instead of failing silently
+        api._tp_obj._available, api._tp_obj._reason = False, "No trackpad was found on this Mac."
+        r = run_js(window, """
+            MH.forms.weighMice(MH.app.S, %s, null, MH.app.after); await new Promise(r => setTimeout(r, 900));
+            const ov = document.querySelector('.overlay'); R.text = ov ? ov.innerText : ''; if (ov) ov.remove(); R.x = 1;""" % json.dumps(cid))
+        check("no trackpad: the window says so (and why) instead of staying blank", "not available" in r["text"] and "No trackpad was found" in r["text"], r["text"][:300])
+        api._tp_obj._available = True
+
+        run_js(window, "await window.pywebview.api.close_file();")
+        check("closing the file releases the lock", not Path(str(f2) + ".lock").exists())
+    except SystemExit:
+        pass
+    except Exception as e:  # noqa: BLE001
+        results.append((f"CRASH: {type(e).__name__}", False, f"  <-- {e}"))
+    finally:
+        try:
+            sys.stdout.reconfigure(encoding="utf-8", errors="replace")   # check names contain symbols (⚖ ✓); a Windows console would choke on them
+        except Exception:
+            pass
+        bad = [r for r in results if not r[1]]
+        for name, ok, detail in results:
+            print(("PASS  " if ok else "FAIL  ") + name + detail)
+        print(f"\nSELFTEST {'OK' if not bad else 'FAILED'}: {len(results) - len(bad)} passed, {len(bad)} failed")
+        EXIT_CODE = 0 if not bad else 1
+        api._dirty = False   # the window's "unsaved changes - quit anyway?" prompt would wait for a person; nobody is there
+        api.shutdown()
+        shutil.rmtree(tmp, ignore_errors=True)
+        window.destroy()

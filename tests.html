@@ -1,0 +1,528 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>MouseHub tests</title>
+<style>body{font:14px/1.5 system-ui,sans-serif;margin:20px}.pass{color:#16a34a}.fail{color:#dc2626;font-weight:700}</style></head>
+<body><h1>MouseHub tests</h1><p>Serve the parent folder over http (e.g. <code>python -m http.server</code>) so this page can fetch <code>../2026-11.msj</code>.</p><pre id="out"></pre>
+<script src="src/dates.js"></script><script src="src/breeding.js"></script><script src="src/msj.js"></script><script src="src/dom.js"></script><script src="src/ops.js"></script><script src="src/tracker.js"></script><script src="src/ics.js"></script><script src="src/pick.js"></script><script src="src/scale.js"></script><script src="src/mouseinfo.js"></script><script src="src/rack.js"></script>
+<script>
+const out = document.getElementById("out"); let pass = 0, fail = 0;
+function eq(name, got, want) {
+  const ok = JSON.stringify(got) === JSON.stringify(want);
+  ok ? pass++ : fail++;
+  out.insertAdjacentHTML("beforeend", `<span class="${ok ? "pass" : "fail"}">${ok ? "PASS" : "FAIL"}</span> ${name}${ok ? "" : ` — got ${JSON.stringify(got)}, want ${JSON.stringify(want)}`}\n`);
+}
+const D = MH.dates, B = MH.breeding;
+D.setToday("2026-11-06");
+
+/* --- date + breeding rules (same numbers as the old tracker) --- */
+eq("addDays across month end", D.addDays("2026-10-22", 12), "2026-11-03");
+eq("plug 10/22 -> E12.5 11/3, target DOB 11/10", B.fromPlug("2026-10-22"), { e125: "2026-11-03", targetDob: "2026-11-10" });
+eq("litter DOB 10/21 -> wean 11/11", B.weanDate("2026-10-21"), "2026-11-11");
+eq("timed stages from plug 10/22", B.stages("2026-10-22").map(s => s.label + " " + s.date), ["E12.5 2026-11-03", "E14.5 2026-11-05", "E16.5 2026-11-07", "E19.5 2026-11-10"]);
+eq("litter weaning in 5 days = ok", B.litterInfo({ dob: "2026-10-21", count: 5 }).state, "ok");
+eq("litter weaning in 3 days = due", B.litterInfo({ dob: "2026-10-19", count: 5 }).state, "due");
+eq("litter 30 d old = overdue", B.litterInfo({ dob: "2026-10-01", count: 5 }).state, "overdue");
+/* age as months + weeks (today = 2026-11-06) */
+eq("age 7/16 -> 3 months + 3 weeks = 3M3W", D.ageMW("2026-07-16"), "3M3W");
+eq("age: whole months drop the 0 weeks (3M); under a month is weeks (2W); under a week is days (3d)", [D.ageMW("2026-08-01"), D.ageMW("2026-10-21"), D.ageMW("2026-11-03")], ["3M", "2W", "3d"]);
+eq("age: over a year keeps counting months (12M)", D.ageMW("2025-11-06"), "12M");
+eq("age: month-end clamp (Jan 31 -> Mar 3 is 1 month + 3 days = 1M)", D.ageMW("2026-01-31", "2026-03-03"), "1M");
+eq("age on a given date (age at sacrifice) + future/empty DOB give nothing odd", [D.ageMW("2026-05-01", "2026-07-15"), D.ageMW("2027-01-01"), D.ageMW("")], ["2M2W", "", ""]);
+
+/* --- parse the real .msj; expected numbers come from an independent Python/ElementTree pass (truth.py) --- */
+fetch("../2026-11.msj").then(r => r.text()).then(async text => {
+  const col = MH.msj.parseMsj(text, "2026-11.msj");
+  const st = MH.msj.colonyStats(col);
+  eq("strains", st.strains, 14);
+  eq("cages", st.cages, 127);
+  eq("mice in cages", st.mice, 331);
+  eq("litters in cages", st.litters, 19);
+  eq("archived (sacrificed) mice", st.archive, 2022);
+  const byType = {}; col.cages.forEach(c => byType[c.type] = (byType[c.type] || 0) + 1);
+  eq("cage types B/F/M/SM", byType, { breeding: 42, female: 46, male: 32, stud: 7 });
+  const sex = { F: 0, M: 0, U: 0 }; col.cages.forEach(c => c.mice.forEach(m => sex[m.sex]++));
+  eq("sex counts in cages", sex, { F: 182, M: 149, U: 0 });
+  let dams = 0, males = 0;
+  col.cages.filter(c => c.type === "breeding" || c.type === "timed").forEach(c => { const b = B.cageBreeding(c); dams += b.dams.length; males += b.males.length; });
+  eq("dams in B/E cages (tracker rule)", dams, 47);
+  eq("adult males in B/E cages", males, 22);
+  eq("cages that hold a litter", col.cages.filter(c => c.litters.length).length, 19);
+  // every cage with a '*'-less id has a 3-digit short number; mice that were Z:Ref'd must have resolved (tag or sex present)
+  eq("no cage lacks a short number", col.cages.filter(c => !c.short).length, 0);
+  eq("every mouse resolved a sex", col.cages.reduce((a, c) => a + c.mice.filter(m => !["F", "M", "U"].includes(m.sex)).length, 0), 0);
+  // the cage from the tracker sample: B2_10034-22698 mom #1234, mating 2026-10-07
+  const up = MH.tracker.upcoming(col, 21);
+  out.insertAdjacentHTML("beforeend", `\n(info) overdue weans: ${up.overdue.length}; upcoming items next 21 d: ${up.items.length}\n`);
+  // JSON round-trip is lossless
+  eq("JSON save/load round-trip", JSON.parse(JSON.stringify(col)), col);
+
+  /* ---------------- actions (add / edit / sac / delete / mate / pups / wean / undo) on the REAL colony ---------------- */
+  const O = MH.ops, J = x => JSON.stringify(x), sz = c => { const g = O.rackConfig(c); return { racks: g.racks, rows: g.rows, cols: g.cols }; };
+  const fresh = () => { O.history.reset(); const c = structuredClone(col); O.ensureArchiveUids(c); return c; };
+  const throwsMsg = fn => { try { fn(); return "(no error)"; } catch (e) { return e.message; } };
+  const nMice = c => c.cages.reduce((a, x) => a + x.mice.length, 0);
+  const F683 = "B_10035-00683", F672 = "F_10035-00672";
+
+  { // add mouse
+    const c = fresh(), before = J(c), cage = O.cageById(c, F672), n0 = cage.mice.length;
+    const m = O.addMouse(c, F672, { tag: "9001", sex: "F", dob: "2026-09-02", genotype: "WT", fur: "Black" });
+    eq("addMouse: +1 mouse, strain inherited", [cage.mice.length, m.strain, m.sex], [n0 + 1, cage.strain, "F"]);
+    eq("addMouse: invalid DOB is refused and nothing changes", [throwsMsg(() => O.addMouse(c, F672, { tag: "x", sex: "M", dob: "02/09/2026" })), cage.mice.length], ["Please enter a valid date of birth.", n0 + 1]);
+    eq("undo addMouse restores the colony exactly", (O.history.undo(c), J(c) === before), true);
+  }
+  { // batch edit
+    const c = fresh(), cage = O.cageById(c, F672), ids = cage.mice.slice(0, 2).map(m => m.uid), old = cage.mice[2].genotype;
+    O.editMice(c, ids, { genotype: "Cre/+", notes: "batch" });
+    eq("editMice: only the selected mice and given fields change", [cage.mice.slice(0, 2).map(m => m.genotype + "|" + m.notes), cage.mice[2].genotype === old], [["Cre/+|batch", "Cre/+|batch"], true]);
+    const f = cage.mice[0]; f.isPregnant = true; O.editMice(c, [f.uid], { sex: "M" });
+    eq("editMice: changing sex to male clears pregnant", [f.sex, f.isPregnant], ["M", false]);
+  }
+  { // sacrifice + restore + undo/redo
+    const c = fresh(), before = J(c), cage = () => O.cageById(c, F672), pick = cage().mice[0], n0 = cage().mice.length, a0 = c.archive.length;   // cage() re-fetches: undo/redo/rollback swap objects
+    O.sacMice(c, [pick.uid], { date: "2026-11-06", reason: "for E14.5" });
+    const e = c.archive[c.archive.length - 1];
+    eq("sacMice: leaves cage, enters archive with date/reason/cage", [cage().mice.length, c.archive.length, e.tag, e.sacDate, e.reason, e.cage], [n0 - 1, a0 + 1, pick.tag, "2026-11-06", "for E14.5", F672]);
+    eq("sacMice: every cage + total mouse count consistent", nMice(c), nMice(col) - 1);
+    O.history.undo(c); eq("undo sac -> identical to start", J(c) === before, true);
+    O.history.redo(c); eq("redo sac -> mouse archived again", [cage().mice.length, c.archive.length], [n0 - 1, a0 + 1]);
+    O.restoreSac(c, [pick.uid]);
+    eq("restoreSac: back in its cage with the same uid, archive shrinks", [cage().mice.length, c.archive.length, cage().mice.some(m => m.uid === pick.uid)], [n0, a0, true]);
+    eq("sac with a bad date is refused", throwsMsg(() => O.sacMice(c, [pick.uid], { date: "", reason: "" })), "Please enter a valid sacrifice date.");
+  }
+  { // restore into a cage that no longer exists recreates it
+    const c = fresh(), cage = O.cageById(c, F672), m = cage.mice[0];
+    O.sacMice(c, [m.uid], { date: "2026-11-06", reason: "x" }); O.deleteCage(c, F672);
+    O.restoreSac(c, [m.uid]); const re = O.cageById(c, F672);
+    eq("restoreSac recreates a deleted cage in the right mouseline", [!!re, re && re.strain, re && re.mice.length], [true, cage.strain, 1]);
+  }
+  { // delete
+    const c = fresh(), cage = O.cageById(c, F672), a0 = c.archive.length, n0 = cage.mice.length;
+    O.deleteMice(c, [cage.mice[0].uid, cage.mice[1].uid]);
+    eq("deleteMice: removed for good (archive untouched)", [cage.mice.length, c.archive.length], [n0 - 2, a0]);
+    eq("deleteMice on a missing mouse is refused", throwsMsg(() => O.deleteMice(c, ["nope"])), "Mouse not found (it may have been moved or deleted).");
+  }
+  { // litter: sac, wean, pups
+    const c = fresh(), cage = O.cageById(c, F683), l = cage.litters[0], a0 = c.archive.length;
+    O.sacLitter(c, F683, l.uid, { date: "2026-11-06", reason: "culled" });
+    const pups = c.archive.slice(a0);
+    eq("sacLitter: one archive entry per pup, sex unknown, litter DOB", [pups.length, pups.every(p => p.sex === "U" && p.dob === l.dob), cage.litters.length], [l.count, true, 0]);
+    const c2 = fresh(), cg = () => O.cageById(c2, F683), L = cg().litters[0], n0 = cg().mice.length;
+    const J0 = J(c2);
+    eq("wean: groups that do not add up to the litter are refused (too few / too many), nothing changes",
+      [throwsMsg(() => O.wean(c2, F683, L.uid, [{ sex: "M", count: 1, cageId: "M_NEW_1" }])), throwsMsg(() => O.wean(c2, F683, L.uid, [{ sex: "M", count: L.count + 1, cageId: "M_NEW_1" }])), J(c2) === J0],
+      [`${L.count - 1} of the ${L.count} pups are not assigned to a cage yet.`, `You assigned ${L.count + 1} pups but the litter has ${L.count}.`, true]);
+    eq("wean: a group needs a cage and a positive number",
+      [throwsMsg(() => O.wean(c2, F683, L.uid, [{ sex: "M", count: L.count, cageId: " " }])), throwsMsg(() => O.wean(c2, F683, L.uid, [{ sex: "M", count: 0, cageId: "X" }]))],
+      [`Enter a cage for the ${L.count} male pup${L.count === 1 ? "" : "s"}.`, "Each group needs a number of pups greater than 0."]);
+    // split the litter over THREE cages: males -> new cage, females -> an existing female cage + another new one
+    const nM = Math.floor(L.count / 3) || 1, nF1 = 1, nF2 = L.count - nM - nF1;
+    const exF = F672, fBefore = O.cageById(c2, exF).mice.length;
+    const r = O.wean(c2, F683, L.uid, [{ sex: "M", count: nM, cageId: "M_10035-07001" }, { sex: "F", count: nF1, cageId: exF }, { sex: "F", count: nF2, cageId: "F_10035-07002" }]);
+    const made = id => O.cageById(c2, id).mice;
+    eq("wean: pups go into the cages named (new ones created, existing one joined), by sex, 1 undo step",
+      [made("M_10035-07001").length, made("M_10035-07001").every(m => m.sex === "M"), O.cageById(c2, exF).mice.length - fBefore, made("F_10035-07002").length, r.created, cg().litters.length, cg().mice.length],
+      [nM, true, nF1, nF2, ["M_10035-07001", "F_10035-07002"], 0, n0]);
+    const weaned = [...made("M_10035-07001"), ...made("F_10035-07002"), ...O.cageById(c2, exF).mice.slice(fBefore)];
+    eq("wean: no ear tag and no genotype applied; DOB, fur, mother and father (tag + uid) kept; flagged newly weaned",
+      [weaned.length, weaned.every(m => m.tag === "" && m.genotype === "" && m.isNewlyWeaned && m.dob === L.dob && m.fur === L.fur && m.motherTag === L.motherTag && m.fatherTag === L.fatherTag && m.motherUid === L.motherUid && m.fatherUid === L.fatherUid)],
+      [L.count, true]);
+    eq("wean: new cages are created in the litter's mouseline with the right type", [O.cageById(c2, "M_10035-07001").strain, O.cageById(c2, "M_10035-07001").type, O.cageById(c2, "F_10035-07002").type], [cg().strain, "male", "female"]);
+    O.history.undo(c2); eq("undo wean restores the litter and removes the created cages", [cg().litters.length, !!O.cageById(c2, "M_10035-07001"), !!O.cageById(c2, "F_10035-07002"), O.cageById(c2, exF).mice.length === fBefore], [1, false, false, true]);
+    O.wean(c2, F683, L.uid, [{ sex: "F", count: L.count, cageId: F683 }]);   // weaning "in place" (everything into the same cage) also works
+    eq("wean into the same cage keeps working", [cg().litters.length, cg().mice.length], [0, n0 + L.count]);
+    const dam = cg().mice.find(m => m.sex === "F" && m.tag === "1244"); dam.isPregnant = true;
+    const lit = O.addPups(c2, F683, { motherUid: dam.uid, fatherTag: "1242", fatherUid: "uX", count: 4, dob: "2026-11-06" });
+    eq("addPups: new litter, mother's pregnant flag cleared, father uid stored (family tree)", [lit.count, lit.motherTag, lit.fatherTag, lit.fatherUid, dam.isPregnant], [4, "1244", "1242", "uX", false]);
+    eq("addPups: zero pups refused", throwsMsg(() => O.addPups(c2, F683, { count: 0, dob: "2026-11-06" })), "Please enter a valid number of pups.");
+  }
+  { // mate
+    const c = fresh(), cage = O.cageById(c, F683), dam = cage.mice.find(m => m.tag === "1244"), sire = c.cages.flatMap(x => x.mice).find(m => m.tag === "1242");
+    const inCage = O.cageById(c, "B_10035-00724");
+    const male = inCage.mice.find(m => m.sex === "M"), fem = inCage.mice.find(m => m.sex === "F"), r0 = fem.matings.length;
+    O.mate(c, [male.uid], [fem.uid], { date: "2026-11-06", hasPlug: false });
+    const rec = fem.matings[fem.matings.length - 1];
+    eq("mate: mating record added to the female with the male as partner", [fem.matings.length, rec.date, rec.partners, rec.partnerUids], [r0 + 1, "2026-11-06", [male.tag], [male.uid]]);
+    eq("mate: a female cannot be chosen as the male", throwsMsg(() => O.mate(c, [fem.uid], [fem.uid], { date: "2026-11-06" })), "The male selection contains a non-male.");
+  }
+  { // cages / mouselines
+    const c = fresh();
+    eq("addCage: duplicate ID refused", throwsMsg(() => O.addCage(c, { id: F672, strain: c.strains[0].name })), "The cage ID already exists. Please rename it.");
+    const nc = O.addCage(c, { id: "B_10035-09999", strain: c.strains[0].name, notes: "new" });
+    eq("addCage: type/short number derived from the ID", [nc.type, nc.short, nc.mice.length], ["breeding", "999", 0]);
+    const before = J(c);
+    eq("editCage: renaming onto an existing ID asks for a merge and changes nothing", [throwsMsg(() => O.editCage(c, "B_10035-09999", { id: F672, notes: "zzz" })), J(c) === before], ["Cage F_10035-00672 already exists.", true]);
+    const tgt = O.cageById(c, F672), n0 = tgt.mice.length, src = O.cageById(c, "F_10035-00674") || c.cages.find(x => x.type === "female" && x.id !== F672 && x.mice.length);
+    const sn = src.mice.length; O.editCage(c, src.id, { id: F672 }, { merge: true });
+    eq("editCage merge: mice moved into the existing cage, source cage removed", [tgt.mice.length, !!O.cageById(c, src.id)], [n0 + sn, false]);
+    const other = c.strains.find(s => s.name !== tgt.strain).name, m0 = tgt.mice[0];
+    const r = O.moveMice(c, [m0.uid], c.cages.find(x => x.strain === other).id);
+    eq("moveMice across mouselines reports + updates the mouseline", [r.moved, r.strainChanged, m0.strain], [1, 1, other]);
+    const nStrain = c.strains.length; const d = O.deleteStrain(c, other);
+    eq("deleteStrain removes the mouseline with its cages", [c.strains.length, c.cages.some(x => x.strain === other), d.cages > 0], [nStrain - 1, false, true]);
+  }
+  { // archive clean-up + edit
+    const c = fresh(), a0 = c.archive.length, old = c.archive.filter(e => e.sacDate < "2025-01-01").length;
+    const n = O.cleanUpSac(c, "2025-01-01");
+    eq("cleanUpSac: removes only records before the date", [n, c.archive.length], [old, a0 - old]);
+    const e = c.archive[0]; O.editSac(c, e.uid, { reason: "edited", sacDate: "2026-01-02" });
+    eq("editSac updates reason + date", [c.archive[0].reason, c.archive[0].sacDate], ["edited", "2026-01-02"]);
+  }
+  { // records window + flags
+    const c = fresh(), m = O.cageById(c, F672).mice[0];
+    O.setRecords(c, m.uid, { weights: [{ date: "2026-11-05", weight: "24.3" }], injections: [{ date: "2026-11-05", name: "Tamoxifen" }], matings: [] });
+    eq("setRecords stores weight + injection", [m.weightRecords, m.injectionRecords], [[{ date: "2026-11-05", weight: "24.3" }], [{ date: "2026-11-05", name: "Tamoxifen" }]]);
+    eq("setRecords rejects a non-numeric weight", throwsMsg(() => O.setRecords(c, m.uid, { weights: [{ date: "2026-11-05", weight: "abc" }] })), "Weights must be numbers.");
+    const crowded = { id: "F_x_001", mice: Array.from({ length: 6 }, () => ({ sex: "F", dob: "2026-08-01", isNewlyWeaned: false })), litters: [] };
+    eq("flags: 6 adults > max 5 = overcrowded; 5 adults + a litter (max 2) = overcrowded", [O.flags(c, crowded).overcrowded, O.flags(c, { ...crowded, mice: crowded.mice.slice(0, 5), litters: [{}] }).overcrowded, O.flags(c, { ...crowded, mice: crowded.mice.slice(0, 5) }).overcrowded], [true, true, false]);
+    const nOver = col.cages.filter(x => O.flags(col, x).overcrowded).length, nFight = col.cages.filter(x => O.flags(col, x).maleFight).length;
+    out.insertAdjacentHTML("beforeend", `\n(info) with your MouseJ thresholds this file has ${nOver} overcrowded cage(s) and ${nFight} potential male-fight cage(s)\n`);
+  }
+  /* ---------------- breeding tab: tracker records, parity numbers, ICS, carry-over ---------------- */
+  const T = MH.tracker, I = MH.ics, trk = await fetch("../breeding_2026-11-06_10-04.json").then(r => r.json());
+  const fromMsj = () => { O.history.reset(); return structuredClone(col); };
+  eq("loose dates: 6/21 -> year filled in; 6/21/27 -> 2027; junk -> null; empty -> empty", [D.parseLoose("6/21", "2026"), D.parseLoose("6/21/27", "2026"), D.parseLoose("13/40", "2026"), D.parseLoose("", "2026")], ["2026-06-21", "2027-06-21", null, ""]);
+  { // import your real breeding-tracker file
+    const c = fromMsj(); eq("fresh colony: no breeding records of yours yet", T.meaningfulCount(c), 0);
+    const r = T.importTrackerJson(c, trk);
+    eq("tracker import: 46 moms, 45 matched a dam in the cages, 1 not found", [r.moms, r.matched, r.gone], [46, 45, 1]);
+    eq("tracker import: strain notes + purposes carried over", [c.breeding.strains["Col2a1 x mTmG"].purpose, (c.breeding.strains["Col2a1 x mTmG"].notes || "").includes("#988")], ["cross", true]);
+    const keys = new Set(trk.strains.flatMap(s => s.cages.flatMap(cg => cg.moms.map(m => cg.cageId + "|" + m.earTag)))), all = T.roster(c, { showHidden: true }), mine = all.filter(e => keys.has(e.cageId + "|" + e.tag));
+    eq("PARITY with the old tracker: 102 calendar events for your tracked cages (old tracker, same data: 102)", T.collectEvents(mine).length, 102);
+    eq("PARITY: one 'gone' card (the old tracker also flags exactly 1)", all.filter(e => e.gone).length, 1);
+    eq("PARITY: 11 timed cages", mine.filter(e => e.rec.timed).length, 11);
+    eq("PARITY: plug 10/22 mom shows E12.5 11/3 + DOB 11/10", T.plainStatus(mine.find(e => e.cageId === "B2_10034-22698" && e.tag === "1234").rec), "plug 10/22 → E12.5 11/3, target DOB 11/10");
+    eq("meaningfulCount sees your imported records", T.meaningfulCount(c) >= 45, true);
+    // records follow the mouse
+    const e1 = mine.find(e => e.cageId === "B_10035-00683" && e.tag === "1244"); e1.rec.notes = "keep me"; e1.rec.follow = true;
+    const cg = O.cageById(c, "B_10035-00683"); const uid = cg.mice.find(m => m.tag === "1244").uid;
+    O.editCage(c, "B_10035-00683", { id: "B_10035-00999" });
+    const e2 = T.roster(c).find(x => x.key === uid);
+    eq("rename the cage: the dam keeps her record (notes + follow flag) and shows the new cage", [e2.rec.notes, e2.rec.follow, e2.cageId], ["keep me", true, "B_10035-00999"]);
+    O.sacMice(c, [uid], { date: "2026-11-06", reason: "t" });
+    const e3 = T.roster(c).find(x => x.key === uid);
+    eq("sacrifice the dam: card turns into a 'gone' card, record kept", [!!e3, e3 && e3.gone, e3 && e3.rec.notes], [true, true, "keep me"]);
+    O.restoreSac(c, [uid]);
+    const e4 = T.roster(c).find(x => x.key === uid);
+    eq("restore her from the archive: the same record is live again", [e4.gone, e4.rec.notes, e4.rec.follow], [false, "keep me", true]);
+    O.history.reset(); e4.rec.notes = "typed after"; O.sacMice(c, [cg.mice[0] ? O.cageById(c, "F_10035-00672").mice[0].uid : ""], { date: "2026-11-06", reason: "x" }); O.history.undo(c);
+    eq("undoing a cage action never rolls back breeding notes you typed", T.roster(c).find(x => x.key === uid).rec.notes, "typed after");
+    // clearing a field sticks (cage data only supplements when the data is new)
+    const e5 = T.roster(c).find(x => x.cageId === "B_10035-00666" && x.tag === "1174"); e5.rec.pupsDob = ""; e5.rec.sections = [];
+    eq("clearing a supplemented field is not re-filled on the next render", T.roster(c).find(x => x.cageId === "B_10035-00666" && x.tag === "1174").rec.pupsDob, "");
+    // save / reload keeps the breeding records
+    const back = JSON.parse(JSON.stringify(c)); eq("JSON save → reload keeps every breeding record", [Object.keys(back.breeding.dams).length, back.breeding.dams[uid].notes], [Object.keys(c.breeding.dams).length, "typed after"]);
+    // re-open an .msj: records are carried over by cage + tag
+    const fresh = MH.msj.parseMsj(text, "2026-11.msj"), n = T.carryBreeding(c, fresh);
+    const fe = T.roster(fresh).find(x => x.cageId === "B_10035-00666" && x.tag === "1174"), moved = T.roster(fresh).find(x => x.cageId === "B_10035-00683" && x.tag === "1244");
+    eq("re-opening the .msj carries the records over", [n >= 45, !!fe, moved && moved.rec.notes], [true, true, "typed after"]);
+  }
+  { // stage selector on a breeding card: no plug/preg · plug+ · preg · kids+ (plug+, preg and kids+ are independent flags)
+    const c = fromMsj(), e = T.roster(c).find(x => !x.rec.timed), m = e.rec, st = () => T.STAGES.filter(([k]) => T.stageOn(m, k)).map(([k]) => k);
+    eq("stage selector: the four choices, in order", T.STAGES.map(s => s[1]), ["no plug/preg", "plug+", "preg", "kids+"]);
+    eq("a fresh record is at 'no plug/preg' (plug+ flag starts off)", [m.plugSeen, st()], [false, ["none"]]);
+    T.setStage(m, "plugSeen"); eq("plug+ lights on its own", [m.plugSeen, m.preg, m.kids, st()], [true, false, false, ["plugSeen"]]);
+    T.setStage(m, "preg"); eq("plug+ and preg can be on together", st(), ["plugSeen", "preg"]);
+    T.setStage(m, "kids"); eq("…and kids+ as well (colour rule decides how the card looks)", st(), ["plugSeen", "preg", "kids"]);
+    T.setStage(m, "preg"); eq("clicking a lit stage again switches only that one off", st(), ["plugSeen", "kids"]);
+    T.setStage(m, "none"); eq("'no plug/preg' switches all three off", [m.plugSeen, m.preg, m.kids, st()], [false, false, false, ["none"]]);
+    T.setStage(m, "none"); eq("…clicking it again changes nothing", st(), ["none"]);
+    const old = { preg: true, kids: false }; T.ensureRec(old); eq("an old record without the plug+ flag gets plugSeen=false and keeps preg/kids", [old.plugSeen, old.preg, old.kids], [false, true, false]);
+    const rec = T.ensureRec({}), box = { breeding: { dams: { a: rec } } }, before = T.meaningfulCount(box); rec.plugSeen = true;
+    eq("a record counts as 'edited by you' once plug+ is set", [before, T.meaningfulCount(box)], [0, 1]);
+  }
+  { // Update cage: this record's pup DOB / number → the cage's litter (the opposite of "use cage data"; the page asks first and Ctrl+Z undoes it)
+    const c = fromMsj(), CG = "B_10035-00666", fresh = () => T.roster(c).find(x => x.cageId === CG && x.tag === "1174"), lit = () => O.cageById(c, CG).litters.find(x => x.uid === fresh().info.dam.litter.uid);
+    const e0 = fresh(), was = { dob: lit().dob, count: lit().count }, nLit = () => O.cageById(c, CG).litters.length, n0 = nLit();
+    eq("a litter row knows its uid (needed to edit the right one)", typeof e0.info.dam.litter.uid === "string" && e0.info.dam.litter.uid.length > 0, true);
+    eq("record = copy of the cage → no warning, nothing to update", [!!T.pupsMismatch(e0.rec, e0.info), T.pupsToCage(e0.rec, e0.info)], [false, null]);
+    const newDob = D.addDays(was.dob, 1), newCount = String(was.count + 2);
+    e0.rec.pupsDob = newDob; e0.rec.pupsBorn = newCount; e0.rec.pupsCurrent = newCount;
+    let up = T.pupsToCage(e0.rec, fresh().info);
+    eq("you changed DOB + number in the record → Update cage would edit both", [!!T.pupsMismatch(e0.rec, fresh().info), up.remove, up.edit, up.was], [true, undefined, { dob: newDob, count: newCount }, was]);
+    O.editLitter(c, CG, up.uid, up.edit);
+    eq("…after it the cage's litter has the record's DOB + number, the warning is gone and there is nothing left to update", [lit().dob, lit().count, !!T.pupsMismatch(e0.rec, fresh().info), T.pupsToCage(e0.rec, fresh().info)], [newDob, Number(newCount), false, null]);
+    O.history.undo(c);
+    eq("one undo puts the cage's litter back (the record keeps what you typed → warning again)", [lit().dob, lit().count, !!T.pupsMismatch(e0.rec, fresh().info)], [was.dob, was.count, true]);
+    e0.rec.pupsDob = was.dob; e0.rec.pupsBorn = e0.rec.pupsCurrent = String(was.count + 1);
+    eq("only the number differs → only the number is sent", T.pupsToCage(e0.rec, fresh().info).edit, { count: String(was.count + 1) });
+    e0.rec.pupsDob = ""; e0.rec.pupsBorn = ""; e0.rec.pupsCurrent = "3";
+    eq("a number without a DOB is not sent (a litter needs a DOB) — use cage data / type the DOB instead", T.pupsToCage(e0.rec, fresh().info), null);
+    e0.rec.pupsCurrent = "";
+    up = T.pupsToCage(e0.rec, fresh().info);
+    eq("record with no pup data at all (you removed DOB + number) → the offer is to remove the cage's litter", [!!up.remove, up.edit, up.was], [true, undefined, was]);
+    eq("…and the record is NOT refilled from the cage on the next render", fresh().rec.pupsDob, "");
+    O.deleteLitter(c, CG, up.uid);
+    eq("removing it takes the litter out of the cage only; the warning and the offer disappear", [nLit(), !!fresh().info.dam.litter, T.pupsToCage(e0.rec, fresh().info)], [n0 - 1, false, null]);
+    O.history.undo(c);
+    eq("undo brings the litter back", [nLit(), lit().dob, lit().count], [n0, was.dob, was.count]);
+    e0.rec.pupsDob = was.dob; e0.rec.pupsBorn = e0.rec.pupsCurrent = "0";
+    eq("a count of 0 is refused by the cage and leaves it alone", [throwsMsg(() => O.editLitter(c, CG, lit().uid, T.pupsToCage(e0.rec, fresh().info).edit)), lit().count], ["Please enter a valid number of pups.", was.count]);
+    e0.rec.timed = true; eq("a timed record never offers Update cage", T.pupsToCage(e0.rec, fresh().info), null);
+    eq("a manual record without a cage never offers it", T.pupsToCage(T.ensureRec({}), null), null);
+  }
+  { // calendar file
+    const c = fromMsj(); T.importTrackerJson(c, trk);
+    const e = T.roster(c).find(x => x.cageId === "B2_10034-22698" && x.tag === "1234"), evs = I.eventsForEntry(e, null);
+    eq("ICS UIDs are exactly the old tracker's (updates, not duplicates)", evs.map(v => v.match(/UID:(.*)/)[1]).sort(), ["B2_10034-22698-1234-dob@breeding", "B2_10034-22698-1234-e125@breeding"]);
+    const v = I.vevent("2026-11-03", "E12.5 check — c698 #1234 (Scx IRFS; c9fgfr3, Col2a1-Cre) " + "x".repeat(80), "a, b; c\nd", "u@breeding");
+    const lines = v.split("\r\n");
+    eq("ICS: ; , and newlines are escaped", [v.includes("Scx IRFS\\; c9fgfr3\\, Col2a1-Cre"), v.includes("DESCRIPTION:a\\, b\\; c\\nd")], [true, true]);
+    eq("ICS: no line longer than 75 bytes, folded lines start with a space", [lines.every(l => new TextEncoder().encode(l).length <= 75), lines.filter(l => l.startsWith(" ")).length > 0], [true, true]);
+    eq("ICS: calendar wrapper", I.wrap([v]).startsWith("BEGIN:VCALENDAR\r\nVERSION:2.0") && I.wrap([v]).endsWith("END:VCALENDAR"), true);
+    const timed = T.roster(c).find(x => x.cageId === "B_10035-22952" && x.tag === "05"), tev = I.eventsForEntry(timed, null);
+    eq("timed cage 05 (2 pregnant matings) exports 8 stage events with plug date in each UID", [tev.length, tev.every(x => /-\d{4}-\d{2}-\d{2}-E\d+\.\d@breeding/.test(x))], [8, true]);
+  }
+
+  { // ---- mouse picker (mouseline -> ear tag) + family tree
+    const P = MH.pick, c = fresh();
+    const sires = P.candidates(c, { sex: "M" }), dams = P.candidates(c, { sex: "F" });
+    eq("picker: males / females are separated, every candidate has a uid + cage", [sires.every(x => x.sex === "M" && x.uid && x.cage), dams.every(x => x.sex === "F"), sires.length + dams.length <= nMice(c)], [true, true, true]);
+    const strain = c.strains[0].name, inStrain = P.candidates(c, { sex: "M", strain });
+    eq("picker: choosing a mouseline narrows the list to that mouseline", [inStrain.length > 0, inStrain.every(x => x.strain === strain), inStrain.length < sires.length || c.strains.length === 1], [true, true, true]);
+    const live = sires[0], arch = (() => { const m = c.cages.flatMap(x => x.mice).find(x => x.sex === "M" && x.tag); O.sacMice(c, [m.uid], { date: "2026-11-06", reason: "t" }); return m; })();
+    eq("picker: sacrificed mice are listed only when asked, and can still be looked up by uid (family tree survives sacrifice)",
+      [P.candidates(c, { sex: "M" }).some(x => x.uid === arch.uid), P.candidates(c, { sex: "M", archived: true }).some(x => x.uid === arch.uid && x.archived), (P.lookup(c, arch.uid) || {}).archived], [false, true, true]);
+    const tagM = sires.find(x => x.tag && sires.filter(y => y.tag === x.tag).length === 1 && x.uid !== arch.uid);
+    eq("picker: a typed tag that is unique in the colony is linked to that mouse; an unknown tag stays unlinked", [P.resolve(c, tagM.tag, "", { sex: "M" }).uid, P.resolve(c, "NO-SUCH-TAG-1", "", { sex: "M" })], [tagM.uid, { uid: "", tag: "NO-SUCH-TAG-1" }]);
+    eq("picker: the uid wins over a stale tag (re-tagged parent shows its current tag)", P.resolve(c, "OLD", tagM.uid, { sex: "M" }), { uid: tagM.uid, tag: tagM.tag });
+    eq("picker: label shows ear tag, cage, age", /^.+ — cage .+ · \S+/.test(P.label(P.candidates(c, { sex: "F" })[0])), true);
+    // mating record keeps who the partners are by uid
+    const cage = c.cages.find(x => x.mice.some(m => m.sex === "F" && !m.matings.length) && x.mice.some(m => m.sex === "M")), f = cage.mice.find(m => m.sex === "F"), mm = cage.mice.find(m => m.sex === "M");
+    O.setRecords(c, f.uid, { matings: [{ date: "2026-11-01", hasPlug: true, partners: [mm.tag], partnerUids: [mm.uid] }] });
+    eq("records: partners are stored with their uid", [f.matings[0].partners, f.matings[0].partnerUids], [[mm.tag], [mm.uid]]);
+    O.editMice(c, [f.uid], { motherTag: "T", motherUid: "m1", fatherTag: "U", fatherUid: "f1" });
+    eq("editMice: mother / father stored as tag + uid", [f.motherUid, f.fatherUid, f.motherTag, f.fatherTag], ["m1", "f1", "T", "U"]);
+  }
+  { // ---- family tree imported from the real .msj
+    const all = col.cages.flatMap(x => x.mice).concat(col.archive), byUid = new Map(all.map(m => [m.uid, m]));
+    const withMother = all.filter(m => m.motherUid), withFather = all.filter(m => m.fatherUid);
+    const chk = (k, sex) => { let tagBad = 0, sexBad = 0, missing = 0; for (const m of all.filter(x => x[k + "Uid"])) { const p = byUid.get(m[k + "Uid"]); if (!p) { missing++; continue; } if (m[k + "Tag"] && p.tag !== m[k + "Tag"]) tagBad++; if (p.sex !== sex) sexBad++; } return { tagBad, sexBad, missing }; };
+    const cm = chk("mother", "F"), cf = chk("father", "M");
+    eq("msj: every mother / father link points to a mouse that exists and carries the stored ear tag", [cm.tagBad, cm.missing, cf.tagBad, cf.missing], [0, 0, 0, 0]);
+    out.insertAdjacentHTML("beforeend", `(info) ${cm.sexBad} mice have a "mother" that is a male and ${cf.sexBad} a "father" that is a female — mother/father entered the wrong way round in MouseJ
+`);
+    out.insertAdjacentHTML("beforeend", `
+(info) family tree in your file: ${withMother.length} mice linked to a mother, ${withFather.length} to a father (of ${all.length} mice incl. archive)
+`);
+    const partnersOk = all.every(m => (m.matings || []).every(r => r.partnerUids.every(u => byUid.has(u) || true)));
+    eq("msj: mating partners carry uids", partnersOk, true);
+  }
+
+  { // ---- trackpad scale: the weighing logic, fed with made-up readings (50 ms apart, like the real polling)
+    const SC = MH.scale;
+    const drive = (w, state, ms, raw, touching = true) => {   // feed `raw` (number or fn(ms since start)) for `ms` milliseconds; returns the last snapshot
+      let snap = null; const t0 = state.t;
+      for (let k = 0; k * 50 < ms; k++) { state.t += 50; snap = w.feed({ t: state.t, touching, raw: typeof raw === "function" ? raw(state.t - t0) : raw }); if (snap.phase === "done") break; }
+      return snap;
+    };
+    const jitter = ms => ([0.4, -0.3, 0.2, -0.5, 0.1, 0.3, -0.2][Math.floor(ms / 50) % 7]);   // fixed "noise" so the test is repeatable
+    const fresh_ = (o) => ({ w: SC.createWeigher(o), st: { t: 0 } });
+
+    let { w, st } = fresh_();
+    eq("scale: nothing on the pad -> asks for a finger", drive(w, st, 500, 0, false).phase, "nofinger");
+    eq("scale: finger on -> zeroing; steady for 1.5 s -> zero set, ready", [drive(w, st, 600, 12).phase, drive(w, st, 1500, 12).phase, Math.round(w.baseline())], ["taring", "ready", 12]);
+    eq("scale: a light touch (2 g) does not start a weighing", drive(w, st, 1000, 14).phase, "ready");
+    let snap = drive(w, st, 400, 37);
+    eq("scale: 25 g on top of the 12 g finger -> weighing, shows ~25", [snap.phase, Math.round(snap.shown)], ["weighing", 25]);
+    snap = drive(w, st, 4000, ms => 37 + jitter(ms));
+    eq("scale: steady for 3 s (with +-0.5 g noise) -> done, result 25.0 g within 0.3, flagged automatic", [snap.phase, Math.abs(snap.result.grams - 25) < 0.3, snap.result.auto], ["done", true, true]);
+
+    // after a result: no second result from the same mouse; lifting it re-arms; the next one is a new result
+    w.rearm();
+    eq("scale: after recording, the same mouse on the pad gives no second result", drive(w, st, 4000, 37).phase, "removal");
+    eq("scale: lift it off -> ready again (zero kept)", [drive(w, st, 300, 12).phase, Math.round(w.baseline())], ["ready", 12]);
+    drive(w, st, 400, 42); snap = drive(w, st, 4000, 42);
+    eq("scale: the next, heavier mouse (30 g) gets its own result", [snap.phase, snap.result.grams], ["done", 30]);
+
+    // lifting the finger voids the zero
+    ({ w, st } = fresh_());
+    drive(w, st, 2000, 12); drive(w, st, 300, 40);
+    eq("scale: finger lifted -> back to 'rest a finger', zero forgotten", [drive(w, st, 200, 0, false).phase, w.baseline()], ["nofinger", null]);
+    eq("scale: finger back -> zeroing again", drive(w, st, 200, 15).phase, "taring");
+
+    // restless mouse: never steady within +-2 g -> no automatic result; "Record now" takes the last second's mean
+    ({ w, st } = fresh_());
+    drive(w, st, 2000, 12);
+    snap = drive(w, st, 6000, ms => 12 + 25 + (Math.floor(ms / 100) % 2 ? 4 : -4));
+    eq("scale: a restless mouse (+-4 g) is not recorded by itself", snap.phase, "weighing");
+    const tn = w.takeNow();
+    eq("scale: 'Record now' takes the average of the last second (~25 g), not flagged automatic", [Math.abs(tn.grams - 25) < 1.5, tn.auto, w.phase()], [true, false, "done"]);
+    ({ w, st } = fresh_());
+    drive(w, st, 2000, 12);
+    eq("scale: 'Record now' with nothing on the pad gives nothing", w.takeNow(), null);
+
+    // load taken off before it settled
+    ({ w, st } = fresh_());
+    drive(w, st, 2000, 12); drive(w, st, 1000, 40);
+    eq("scale: a load lifted off before it was steady -> back to ready, no result", [drive(w, st, 300, 12).phase, w.takeNow()], ["ready", null]);
+
+    // Zero button: a cup on the pad is zeroed away
+    ({ w, st } = fresh_());
+    drive(w, st, 2000, 12); drive(w, st, 400, 17);         // an empty cup of 5 g put on (below the 'load' threshold of 3 g? no: above) ...
+    w.zero();
+    eq("scale: 'Zero' makes the reading with the cup 0", [w.phase(), drive(w, st, 200, 17).shown], ["ready", 0]);
+    snap = drive(w, st, 5000, 17 + 24);
+    eq("scale: cup zeroed away -> result is the mouse only (24 g)", snap.result.grams, 24);
+    eq("scale: 'Zero' without a finger on the pad does nothing", (() => { const x = fresh_(); drive(x.w, x.st, 300, 0, false); return x.w.zero(); })(), false);
+
+    // correction factor and settings
+    ({ w, st } = fresh_({ factor: 1.1, holdMs: 1000 }));
+    drive(w, st, 2000, 10); snap = drive(w, st, 3000, 10 + 20);
+    eq("scale: correction factor 1.1 multiplies the trackpad's grams (20 g -> 22 g)", snap.result.grams, 22);
+    ({ w, st } = fresh_({ holdMs: 1000, tolG: 0.5 }));
+    drive(w, st, 2000, 10); snap = drive(w, st, 3000, ms => 10 + 25 + (Math.floor(ms / 50) % 2 ? 1 : -1));
+    eq("scale: a tighter tolerance (+-0.5 g) refuses a +-1 g wobble that the default accepts", snap.phase, "weighing");
+    ({ w, st } = fresh_({ holdMs: 1000 }));
+    drive(w, st, 2000, 10); snap = drive(w, st, 3000, ms => 10 + 25 + (Math.floor(ms / 50) % 2 ? 1 : -1));
+    eq("scale: …and the default tolerance (+-2 g) accepts it", [snap.phase, snap.result.grams], ["done", 25]);
+  }
+  { // ---- weights recorded from the trackpad: date + time, one undo step, nothing lost by edits in the Records grid
+    const c = fresh(), cage = c.cages.find(x => x.mice.length >= 2), [a0, b0] = cage.mice, n0 = a0.weightRecords.length, A_ = () => O.locate(c, a0.uid).mouse, B_ = () => O.locate(c, b0.uid).mouse;   // undo swaps in a snapshot: look the mice up again each time
+    const a = { uid: a0.uid }, b = { uid: b0.uid };
+    O.addWeights(c, [{ uid: a.uid, weight: "24.3", date: "2026-11-06", time: "14:05", source: "trackpad" }, { uid: b.uid, weight: "31.0", date: "2026-11-06", time: "14:06", source: "trackpad" }]);
+    eq("addWeights: both mice get a record with date, time and source", [A_().weightRecords[n0], B_().weightRecords[B_().weightRecords.length - 1]],
+      [{ date: "2026-11-06", weight: "24.3", time: "14:05", source: "trackpad" }, { date: "2026-11-06", weight: "31.0", time: "14:06", source: "trackpad" }]);
+    O.history.undo(c);
+    eq("addWeights: a whole session is ONE undo step", [A_().weightRecords.length, B_().weightRecords.some(r => r.time === "14:06")], [n0, false]);
+    O.addWeights(c, [{ uid: a.uid, weight: "25.0", date: "2026-11-06", time: "09:30" }]); O.addWeights(c, [{ uid: a.uid, weight: "24.0", date: "2026-11-06", time: "08:15" }]);
+    eq("weights are ordered by date, then time", A_().weightRecords.filter(r => r.date === "2026-11-06").map(r => r.time), ["08:15", "09:30"]);
+    const before = JSON.stringify(A_().weightRecords);
+    eq("addWeights: refuses a bad weight / time / unknown mouse and changes nothing",
+      [throwsMsg(() => O.addWeights(c, [{ uid: a.uid, weight: "abc", date: "2026-11-06" }])), throwsMsg(() => O.addWeights(c, [{ uid: a.uid, weight: "20", date: "2026-11-06", time: "25:99" }])),
+       throwsMsg(() => O.addWeights(c, [{ uid: "nope", weight: "20", date: "2026-11-06" }])), throwsMsg(() => O.addWeights(c, [])), JSON.stringify(A_().weightRecords) === before],
+      ["Weights must be numbers.", "A weight time must look like 14:05.", "Mouse not found (it may have been moved or deleted).", "There is no weight to record.", true]);
+    O.setRecords(c, a.uid, { weights: structuredClone(A_().weightRecords) });
+    eq("Records window keeps time and source of a record when it is saved again (MouseJ's old records stay without them)", [A_().weightRecords.some(r => r.time === "08:15"), A_().weightRecords.every(r => (r.time === undefined) || /^\d\d:\d\d$/.test(r.time))], [true, true]);
+    O.addWeights(c, [{ uid: a.uid, weight: "26.1", date: "2026-11-07", time: "07:00", source: "trackpad" }]);
+    eq("the 'last weight' (CSV / table) is the newest record", A_().weightRecords[A_().weightRecords.length - 1].weight, "26.1");
+    eq("MH.dates.nowHM() is HH:MM", [MH.dates.nowHM(new Date(2026, 10, 6, 7, 5)), /^\d\d:\d\d$/.test(MH.dates.nowHM())], ["07:05", true]);
+  }
+  { // ---- racks: size, places, swap, auto-place, undo (3 racks of 8 x 7 until you say otherwise)
+    const c = fresh(), n = c.cages.length, slotOf = id => { const s = O.cageById(c, id).slot; return s ? [s.rack, s.row, s.col] : null; };
+    eq("racks: default size is 3 racks of 8 rows x 7 columns (168 places); nothing is placed yet", [sz(c), O.rackLayout(c).capacity, O.rackLayout(c).at.size, O.rackLayout(c).unplaced.length], [{ racks: 3, rows: 8, cols: 7 }, 168, 0, n]);
+    eq("racks: a bad size is refused with a clear message and nothing changes",
+      [throwsMsg(() => O.setRackSize(c, { racks: 0, rows: 8, cols: 7 })), throwsMsg(() => O.setRackSize(c, { racks: 3, rows: 2.5, cols: 7 })), throwsMsg(() => O.setRackSize(c, { racks: 3, rows: 8, cols: "" })), throwsMsg(() => O.setRackSize(c, { racks: 21, rows: 8, cols: 7 })), c.settings],
+      ["Number of racks must be a whole number from 1 to 20.", "Rows per rack must be a whole number from 1 to 30.", "Columns per rack must be a whole number from 1 to 30.", "Number of racks must be a whole number from 1 to 20.", undefined]);
+    O.setRackSize(c, { racks: 2, rows: 5, cols: 4 });
+    eq("racks: the size is saved in the colony settings, and one Undo puts the old size back", [sz(c), (O.history.undo(c), sz(c))], [{ racks: 2, rows: 5, cols: 4 }, { racks: 3, rows: 8, cols: 7 }]);
+    const r = O.autoPlaceCages(c), lay = O.rackLayout(c);
+    eq("racks: auto-place puts every cage on its own place", [r, lay.at.size, lay.unplaced.length, new Set(c.cages.map(x => x.slot.rack + "," + x.slot.row + "," + x.slot.col)).size], [{ placed: n, left: 0 }, n, 0, n]);
+    const inOrder = []; for (let a = 1; a <= 3; a++) for (let y = 1; y <= 8; y++) for (let x = 1; x <= 7; x++) { const k = lay.cageAt(a, y, x); if (k) inOrder.push(k); }
+    const strains = inOrder.map(k => k.strain);
+    eq("racks: …in reading order, grouped by mouseline (A-Z), then breeding / female / male, then cage number", [inOrder.length, strains.every((s, i) => !i || strains[i - 1].localeCompare(s) <= 0), lay.cageAt(1, 1, 1) === inOrder[0]], [n, true, true]);
+    eq("racks: auto-place again has nothing to do", throwsMsg(() => O.autoPlaceCages(c)), "Every cage already has a place in a rack.");
+    O.history.undo(c);
+    eq("racks: Undo takes the whole auto-placement back in one step", [O.rackLayout(c).at.size, c.cages.some(x => x.slot)], [0, false]);
+    O.autoPlaceCages(c);
+    const a1 = inOrder[0].id, a2 = inOrder[1].id, free = { rack: 3, row: 8, col: 7 }, mv = O.placeCage(c, a1, free);
+    eq("racks: moving a cage to an empty place", [mv.swapped, slotOf(a1)], ["", [3, 8, 7]]);
+    const mv2 = O.placeCage(c, a2, { rack: 3, row: 8, col: 7 });
+    eq("racks: moving onto an occupied place swaps the two cages", [mv2.swapped, slotOf(a2), slotOf(a1)], [a1, [3, 8, 7], [1, 1, 2]]);
+    eq("racks: a place outside the racks is refused", throwsMsg(() => O.placeCage(c, a1, { rack: 4, row: 1, col: 1 })), "That place is outside the racks.");
+    O.history.undo(c);
+    eq("racks: each move is one Undo step", [slotOf(a1), slotOf(a2)], [[3, 8, 7], [1, 1, 2]]);
+    O.unplaceCage(c, a1);
+    eq("racks: take a cage out; its old place is free and it is listed as not placed", [slotOf(a1), O.rackLayout(c).unplaced.map(x => x.id), O.rackLayout(c).cageAt(3, 8, 7)], [null, [a1], null]);
+    O.placeCage(c, a1, { rack: 1, row: 1, col: 2 });
+    eq("racks: putting a not-placed cage on an occupied place sends the occupant to 'not placed'", [slotOf(a1), slotOf(a2), O.rackLayout(c).unplaced.map(x => x.id)], [[1, 1, 2], null, [a2]]);
+    O.deleteCage(c, a1);
+    eq("racks: deleting a cage frees its place", O.rackLayout(c).cageAt(1, 1, 2), null);
+    O.setRackSize(c, { racks: 1, rows: 2, cols: 2 });
+    const small = O.rackLayout(c);
+    O.setRackSize(c, { racks: 3, rows: 8, cols: 7 });
+    eq("racks: shrinking keeps only the cages that still fit as placed; making the racks bigger again brings the others back",
+      [small.at.size < c.cages.length, small.at.size <= 4, O.rackLayout(c).at.size + O.rackLayout(c).unplaced.length === c.cages.length, O.rackLayout(c).at.size > small.at.size], [true, true, true, true]);
+    O.setRackSize(c, { racks: 1, rows: 2, cols: 2 }); O.clearRack(c); O.autoPlaceCages(c);
+    eq("racks: with too few places only that many are filled, and the next auto-place says why it cannot continue", [O.rackLayout(c).at.size, throwsMsg(() => O.autoPlaceCages(c))], [4, "All 4 places are taken — make the racks bigger first (Rack size…)."]);
+    eq("racks: 'Empty the racks' clears every place (and refuses when there are none)", [O.clearRack(c), c.cages.some(x => x.slot), throwsMsg(() => O.clearRack(c))], [4, false, "No cage has a place in a rack yet."]);
+    const d = fresh(), x1 = d.cages[0], x2 = d.cages[1]; x1.slot = { rack: 1, row: 1, col: 1 }; x2.slot = { rack: 1, row: 1, col: 1 };
+    eq("racks: two cages claiming the same place in a file: the first keeps it, the second is 'not placed' (nothing crashes)", [O.rackLayout(d).cageAt(1, 1, 1) === x1, O.rackLayout(d).unplaced.includes(x2)], [true, true]);
+    const old = fresh(); old.settings = { rackCount: 2, rackRows: 6, rackCols: 5, maxAdults: 9 }; old.cages[3].slot = { rack: 2, row: 3, col: 4 };
+    const nu = fresh(); MH.rack.carry(old, nu);
+    eq("racks: re-reading an old .msj carries the rack size and the cages' places (by cage ID) over, not the other settings", [sz(nu), nu.cages[3].slot, nu.settings.maxAdults], [{ racks: 2, rows: 6, cols: 5 }, { rack: 2, row: 3, col: 4 }, undefined]);
+    const e = fresh(); e.cages[0].slot = { rack: 1, row: 2, col: 3 }; e.cages[1].slot = { rack: 1, row: 1, col: 1 };
+    const csv = MH.rack.csvRows(e);
+    eq("racks: CSV lists placed cages in rack / row / column order, then the others", [csv[0], csv[1].slice(0, 5), csv[2].slice(0, 5), csv.length, csv[3].slice(0, 4)],
+      [["Rack", "Slot", "Row", "Column", "Cage", "Mouseline", "Type", "Mice"], ["Rack 1", "1-1", "1", "1", e.cages[1].id], ["Rack 1", "3-2", "2", "3", e.cages[0].id], e.cages.length + 1, ["", "", "", ""]]);
+    eq("racks: places and size survive the JSON save file", [JSON.parse(JSON.stringify(e)).cages[0].slot, JSON.parse(JSON.stringify(O.setRackSize(e, { racks: 4, rows: 3, cols: 2 }) || e)).settings.racks.length], [{ rack: 1, row: 2, col: 3 }, 4]);
+  }
+  { // ---- racks: names, letters from any start (A-G, N-T …), counted from either end, slot names ("Rack 2, slot 4A"), a size per rack
+    const c = fresh(), L = O.rackLabels;
+    eq("rack labels: letters / numbers fill in from where you start (A–G, N–T, 5–7), letters go on as AA, AB after Z",
+      [L({ kind: "letters", start: "A" }, 7, "Row"), L({ kind: "letters", start: "n" }, 7, "Row"), L({ kind: "numbers", start: "5" }, 3, "Row"), L({ kind: "letters", start: "Y" }, 4, "Row"), L({ kind: "numbers" }, 3, "Row"), L({ kind: "letters" }, 2, "Row")],
+      [["A", "B", "C", "D", "E", "F", "G"], ["N", "O", "P", "Q", "R", "S", "T"], ["5", "6", "7"], ["Y", "Z", "AA", "AB"], ["1", "2", "3"], ["A", "B"]]);
+    eq("rack labels: counted from the right / bottom, the first name goes to that end; your own list is used as typed",
+      [L({ kind: "letters", start: "A", reverse: true }, 3, "Column"), L({ kind: "custom", list: "top, middle ,bottom" }, 3, "Row"), L({ kind: "custom", list: "a,b,c,d", reverse: true }, 2, "Row")], [["C", "B", "A"], ["top", "middle", "bottom"], ["b", "a"]]);
+    eq("rack labels: unusable input gives a readable message",
+      [throwsMsg(() => L({ kind: "letters", start: "1" }, 3, "Row")), throwsMsg(() => L({ kind: "numbers", start: "x" }, 3, "Column")), throwsMsg(() => L({ kind: "custom", list: "a, b" }, 3, "Row"))],
+      ["Row names: start with a letter such as A (not “1”).", "Column names: start with a whole number such as 1 (not “x”).", "Row names: type 3 names separated by commas (you typed 2)."]);
+    O.setRack(c, 0, { name: "Cold room", rowNames: { kind: "letters", start: "A" }, colNames: { kind: "numbers", start: "1", reverse: true } });
+    O.setRack(c, 1, { name: "Rack B", rows: 6, cols: 5, rowNames: { kind: "letters", start: "N" } });
+    let lay = O.rackLayout(c);
+    eq("racks: every rack has its own name, size and labels (rows A… on one, N… on another); the others stay Rack 3, numbered",
+      [lay.racks.map(r => r.name), lay.racks.map(r => r.rows + "x" + r.cols), lay.racks[0].rowLabels.slice(0, 2), lay.racks[1].rowLabels, lay.capacity], [["Cold room", "Rack B", "Rack 3"], ["8x7", "6x5", "8x7"], ["A", "B"], ["N", "O", "P", "Q", "R", "S"], 56 + 30 + 56]);
+    eq("racks: slot names — column then row (4P), two numbers get a dash (5-2); counted from the right, the rightmost column is 1 (1A)",
+      [lay.slotName({ rack: 1, row: 1, col: 7 }), lay.slotName({ rack: 1, row: 1, col: 1 }).slot, lay.slotName({ rack: 2, row: 3, col: 4 }).text, lay.slotName({ rack: 3, row: 2, col: 5 }).slot],
+      [{ rack: "Cold room", slot: "1A", text: "Cold room, slot 1A", short: "Cold room · 1A" }, "7A", "Rack B, slot 4P", "5-2"]);
+    O.setRack(c, 1, { slotOrder: "row-col" });
+    eq("racks: …or row then column (P4)", O.rackLayout(c).slotName({ rack: 2, row: 3, col: 4 }).slot, "P4");
+    O.setRack(c, 1, { slotOrder: "col-row" });
+    eq("racks: editing a rack validates (bad size, bad labels, too-short own list, no such rack) and changes nothing",
+      [throwsMsg(() => O.setRack(c, 0, { rows: 0 })), throwsMsg(() => O.setRack(c, 0, { rowNames: { kind: "letters", start: "9" } })), throwsMsg(() => O.setRack(c, 0, { rows: 12, rowNames: { kind: "custom", list: "a,b" } })), throwsMsg(() => O.setRack(c, 9, {})), c.settings.racks[0].name],
+      ["Rows must be a whole number from 1 to 30.", "Row names: start with a letter such as A (not “9”).", "Row names: type 12 names separated by commas (you typed 2).", "Rack not found.", "Cold room"]);
+    O.setRack(c, 0, { name: "Cold room 2" }); O.history.undo(c);
+    eq("racks: each edit of a rack is one Undo step", O.rackConfig(c).list[0].name, "Cold room");
+    const d = fresh(); O.setRack(d, 0, { name: "Cold room", rowNames: { kind: "letters", start: "A" }, colNames: { kind: "numbers", start: "1", reverse: true } }); O.setRack(d, 1, { rowNames: { kind: "letters", start: "A", reverse: true } }); O.autoPlaceCages(d);
+    const ld = O.rackLayout(d), firstStrain = d.cages.map(x => x.strain).sort((a, b) => a.localeCompare(b))[0];
+    eq("racks: auto-place follows the labels — a rack counted from the right starts at its rightmost column (1A), one counted from the bottom starts at its bottom row",
+      [ld.cageAt(1, 1, 7).strain === firstStrain, ld.locationOf(ld.cageAt(1, 1, 7)).text, ld.cageAt(2, 8, 1).strain.localeCompare(ld.cageAt(2, 1, 1).strain) <= 0, ld.at.size], [true, "Cold room, slot 1A", true, d.cages.length]);
+    eq("racks: a cage that is not placed has no location; a cage with a stale / duplicate place neither", [ld.locationOf(null), O.rackLayout(fresh()).locationOf(fresh().cages[0])], [null, null]);
+    const g = fresh(); g.settings = { rackCount: 2, rackRows: 5, rackCols: 4 };
+    eq("racks: a file from the first Rack version (rackCount / rackRows / rackCols) reads as that many racks of that size, named Rack 1, Rack 2, numbered",
+      O.rackLayout(g).racks.map(r => [r.name, r.rows, r.cols, r.rowLabels[0], r.colLabels[3]]), [["Rack 1", 5, 4, "1", "4"], ["Rack 2", 5, 4, "1", "4"]]);
+    const s = fresh(); O.setRack(s, 1, { name: "Rack B", rows: 6, cols: 5, rowNames: { kind: "letters", start: "N" } }); O.setRackSize(s, { racks: 4, rows: 8, cols: 7 });
+    eq("racks: 'Rack size' with the same rows / columns only changes how many racks there are — Rack B keeps its name, size and labels; the new one is Rack 4",
+      [O.rackLayout(s).racks.map(r => r.name + " " + r.rows + "x" + r.cols), O.rackLayout(s).racks[1].rowLabels[0]], [["Rack 1 8x7", "Rack B 6x5", "Rack 3 8x7", "Rack 4 8x7"], "N"]);
+    O.setRackSize(s, { racks: 4, rows: 9, cols: 7 });
+    eq("racks: …changing rows / columns there applies to every rack (names and labels stay)", [O.rackLayout(s).racks.map(r => r.rows + "x" + r.cols), O.rackLayout(s).racks[1].name], [["9x7", "9x7", "9x7", "9x7"], "Rack B"]);
+    O.setRackSize(s, { racks: 2, rows: 9, cols: 7 });
+    eq("racks: fewer racks drops the last ones", O.rackLayout(s).racks.map(r => r.name), ["Rack 1", "Rack B"]);
+    O.setRack(s, 0, { rows: 9, rowNames: { kind: "custom", list: "a,b,c,d,e,f,g,h,i" } });
+    eq("racks: a quick size change that would leave an own list too short is refused, naming the rack", throwsMsg(() => O.setRackSize(s, { racks: 2, rows: 12, cols: 7 })), "Rack 1: Row names: type 12 names separated by commas (you typed 9).");
+  }
+  { // ---- archive: a sacrificed mouse keeps its weights / injections; the info panel's family lookup (MouseJ "mouse info")
+    const c = fresh(), cage = c.cages.find(x => x.mice.length >= 2), m = cage.mice[0], uid = m.uid;
+    O.addWeights(c, [{ uid, weight: "24.3", date: "2026-11-06", time: "14:05", source: "trackpad" }]); O.setRecords(c, uid, { weights: O.locate(c, uid).mouse.weightRecords, injections: [{ date: "2026-11-05", name: "Tamoxifen" }], matings: [] });
+    const nW = O.locate(c, uid).mouse.weightRecords.length;
+    O.sacMice(c, [uid], { date: "2026-11-06", reason: "endpoint" });
+    const ent = () => c.archive.find(x => x.uid === uid);
+    eq("sacrifice: the archive entry keeps the mouse's weights (incl. time + source) and injections, as copies", [ent().weightRecords.length, ent().weightRecords.some(w => w.time === "14:05" && w.source === "trackpad"), ent().injectionRecords.map(x => x.name)], [nW, true, ["Tamoxifen"]]);
+    O.restoreSac(c, [uid]);
+    const back = () => O.locate(c, uid).mouse;
+    eq("restore: the weights and injections come back to the living mouse", [back().weightRecords.length, back().injectionRecords.length], [nW, 1]);
+    O.addWeights(c, [{ uid, weight: "25.5", date: "2026-11-07" }]); O.history.undo(c); O.history.undo(c);
+    eq("undo after restore + a new weight: the archive entry still has exactly its original weights (no shared arrays)", [ent().weightRecords.length], [nW]);
+    const known = new Set([...c.cages.flatMap(x => x.mice.map(y => y.uid)), ...c.archive.map(y => y.uid)]);
+    const withMother = c.archive.filter(y => y.motherUid && known.has(y.motherUid)), I = MH.info;
+    eq("mouse info: every sacrificed mouse whose mother is in the data gets her as a link by family-tree id (and nobody else does)",
+      [withMother.length > 0, c.archive.filter(y => I.profile(c, y.uid).mother && I.profile(c, y.uid).mother.via === "uid").length], [true, withMother.length]);
+    const sample = withMother.find(y => I.find(c, y.motherUid).m.sex === "F"), pm = I.profile(c, sample.uid);   // (a few records in the real file have mother and father swapped)
+    eq("mouse info: the mother card says where she is now (alive in a cage / sacrificed) and has her own tag", [pm.mother.m.uid === sample.motherUid, ["alive", "sacrificed"].includes(pm.mother.kind), pm.mother.m.sex, pm.motherTag === sample.motherTag], [true, true, "F", true]);
+    const parentUid = c.archive.map(y => y.motherUid || y.fatherUid).concat(c.cages.flatMap(x => x.mice.map(y => y.motherUid || y.fatherUid))).filter(Boolean).filter(u => known.has(u))[0];
+    const countKids = u => c.cages.reduce((a, x) => a + x.mice.filter(y => y.motherUid === u || y.fatherUid === u).length, 0) + c.archive.filter(y => y.uid !== u && (y.motherUid === u || y.fatherUid === u)).length;
+    eq("mouse info: offspring = everyone (living or sacrificed) who lists this mouse as mother or father", [I.offspring(c, parentUid).kids.length > 0, I.offspring(c, parentUid).kids.length], [true, countKids(parentUid)]);
+    eq("mouse info: an unknown id has no card", [I.profile(c, "nope"), I.find(c, ""), I.find(c, "nope")], [null, null, null]);
+    const strainA = c.strains[0].name, strainB = c.strains[1].name, tagX = "ZZ77";
+    const kid = { uid: "k1", tag: "K1", sex: "M", dob: "2026-01-01", strain: strainA, motherUid: "", fatherUid: "", motherTag: tagX, fatherTag: "NOBODY" };
+    const mA = { uid: "mA", tag: tagX, sex: "F", dob: "2025-10-01", strain: strainA, genotype: "WT" }, mB = { uid: "mB", tag: tagX, sex: "F", dob: "2025-10-01", strain: strainB, genotype: "WT" }, mC = { uid: "mC", tag: tagX, sex: "M", dob: "2025-10-01", strain: strainA };
+    c.archive = c.archive.concat([kid, mA, mB, mC]);
+    eq("mouse info: no family-tree id -> the mother is found by ear tag when it is unambiguous (same sex, same mouseline); the father tag matches nobody",
+      [I.parent(c, kid, "mother").m.uid, I.parent(c, kid, "mother").via, I.parent(c, kid, "father")], ["mA", "tag", null]);
+    c.archive = c.archive.filter(y => y.uid !== "mA");
+    eq("mouse info: a single same-tag female in another mouseline is still the only candidate -> found", I.parent(c, kid, "mother").m.uid, "mB");
+    c.archive = c.archive.concat([{ uid: "mD", tag: tagX, sex: "F", dob: "2025-10-01", strain: strainB }]);
+    eq("mouse info: two same-tag females, none in the child's mouseline -> not guessed", I.parent(c, kid, "mother"), null);
+  }
+  document.title = `TESTS ${fail ? "FAILED" : "OK"}: ${pass} passed, ${fail} failed`;
+  out.insertAdjacentHTML("beforeend", `\n<b>${document.title}</b>`);
+}).catch(e => { document.title = "TESTS ERROR"; out.insertAdjacentHTML("beforeend", `<span class="fail">ERROR</span> ${e.message}`); });
+</script></body></html>

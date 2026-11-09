@@ -1,0 +1,303 @@
+"use strict";
+/* Breeding-tracker data layer (ported from breeding-tracker.html).
+   Breeding follow-up lives in colony.breeding, keyed by the DAM'S stable uid — so a record follows her when she is moved,
+   her cage is renamed, or she is sacrificed and later restored:
+     colony.breeding = { weekOf, strains:{name:{purpose,notes,collapsed}}, cages:{cageId:{notes,maleOverride}}, dams:{key:record} }
+   key = dam uid · "cage:<cageId>" for a breeding cage with no dam · "man:<cageId>|<tag>" for a manually added dam.
+   record = { timed, follow, plugSeen, preg, kids, plugFollow, folded, notes, weightLog:{date:grams}, sections[], plugDate, plugUnsure, pregStatus,
+              pupsDob, pupsBorn, pupsCurrent, maleIntroDate, maleRecorded, matings:[{male,maleGeno,in,out,plug,confirmed,notPreg,collapsed,note}],
+              hidden, manual, snap:{strain,cageId,cageShort,tag,genotype,dob}, src:{plug,pups} }
+   Cards are built from the live cages; a record whose dam is no longer in a breeding cage shows as "gone" (like your tracker). */
+(function (MH) {
+  const D = MH.dates, B = MH.breeding;
+  const { addDays, todayISO, fmtMD } = D;
+
+  const SECTIONS = [{ k: "male", label: "Male introduced" }, { k: "plug", label: "Plug date" },
+    { k: "preg", label: "Pregnancy status (no/unsure plug)" }, { k: "pups", label: "Pups / DOB" }];
+  const TYPE_LABEL = { e125: "E12.5 check", target: "Target DOB", est: "Est. delivery", wean: "Wean P21" };
+  const TYPE_SHORT = { e125: "E12.5", target: "DOB", est: "~del", wean: "wean" };
+  const TYPE_CLS = { e125: "c-e125", target: "c-target", est: "c-est", wean: "c-wean" };
+  const ES_CLS = Object.fromEntries(B.ESTAGES.map(([l, , c]) => [l, c]));
+
+  function cmpET(a, b) {
+    a = (a || "").trim(); b = (b || "").trim();
+    const na = parseFloat(a), nb = parseFloat(b), an = !isNaN(na), bn = !isNaN(nb);
+    if (an && bn) return na - nb || a.localeCompare(b); if (an) return -1; if (bn) return 1; return a.localeCompare(b);
+  }
+
+  /* ---------- records ---------- */
+  function ensureBreeding(col) {
+    if (!col.breeding) col.breeding = {};
+    const b = col.breeding; b.weekOf = b.weekOf || ""; b.strains = b.strains || {}; b.cages = b.cages || {}; b.dams = b.dams || {};
+    return b;
+  }
+  function ensureRec(m) {
+    if (m.sections === undefined) {
+      const s = [];
+      if (m.maleIntroDate || m.maleRecorded) s.push("male");
+      if (m.plugDate) s.push("plug");
+      if (m.pregStatus) s.push("preg");
+      if (m.pupsDob || m.pupsBorn || m.pupsCurrent) s.push("pups");
+      m.sections = s;
+    }
+    const def = { folded: false, plugUnsure: false, timed: false, follow: false, plugSeen: false, preg: false, kids: false, plugFollow: false, hidden: false, manual: false,
+      notes: "", plugDate: "", pregStatus: "", pupsDob: "", pupsBorn: "", pupsCurrent: "", maleIntroDate: "", maleRecorded: false };
+    for (const [k, v] of Object.entries(def)) if (m[k] === undefined) m[k] = v;
+    if (!Array.isArray(m.matings)) m.matings = [];
+    if (!m.src || typeof m.src !== "object") m.src = {};
+    // legacy single-plug timed record -> one mating chance
+    if (m.timed && m.matings.length === 0 && (m.plugDate || m.maleIntroDate || m.maleOutDate || m.maleUsed)) {
+      m.matings.push({ male: m.maleUsed || "", maleGeno: "", in: m.maleIntroDate || "", out: m.maleOutDate || "", plug: m.plugDate || "", confirmed: false, note: "" });
+      m.plugDate = ""; m.maleIntroDate = ""; delete m.maleOutDate; delete m.maleUsed;
+    }
+    if (!m.weightLog || typeof m.weightLog !== "object") m.weightLog = {};
+    if (Array.isArray(m.plugWeights)) { m.plugWeights.forEach((w, i) => { if (w !== "" && w != null && m.plugDate) { const d = addDays(m.plugDate, i); if (d && m.weightLog[d] == null) m.weightLog[d] = w; } }); delete m.plugWeights; }
+    m.matings.forEach(mt => { if (Array.isArray(mt.weights)) { mt.weights.forEach((w, i) => { if (w !== "" && w != null && mt.plug) { const d = addDays(mt.plug, i); if (d && m.weightLog[d] == null) m.weightLog[d] = w; } }); delete mt.weights; } });
+    return m;
+  }
+
+  /* ---------- stage of a cage (the horizontal selector above the weights) ----------
+     "no plug/preg" · "plug+" · "preg" · "kids+". plug+, preg and kids+ are independent flags that CAN be on together (a plugged female is
+     usually pregnant too; a cage with kids may still be marked preg until you clear it). "no plug/preg" is simply "all three off", and
+     clicking it switches all three off. Card colours do not depend on plug+ (rule: yellow follow · purple preg · green kids · blue timed). */
+  const STAGES = [["none", "no plug/preg", "no plug seen, not pregnant, no kids"], ["plugSeen", "plug+", "a plug was seen (E0.5)"], ["preg", "preg", "pregnant — colours the cage purple"], ["kids", "kids+", "pups born — colours the cage green"]];
+  const stageOn = (m, k) => k === "none" ? !m.plugSeen && !m.preg && !m.kids : !!m[k];
+  function setStage(m, k) {   // click on a stage: "none" clears all three, the others flip on / off on their own
+    if (k === "none") { m.plugSeen = false; m.preg = false; m.kids = false; } else m[k] = !m[k];
+    return STAGES.filter(([s]) => stageOn(m, s)).map(([s]) => s);
+  }
+
+  /* ---------- computed (verbatim rules from the tracker) ---------- */
+  function compute(m) {
+    const plug = m.plugDate || "";
+    const o = { plug, plugUnsure: !!m.plugUnsure, e125: "", targetDob: "", pupsDob: m.pupsDob || "", wean: "", est: null };
+    if (plug) { const f = B.fromPlug(plug); o.e125 = f.e125; o.targetDob = f.targetDob; }
+    if (o.pupsDob) o.wean = B.weanDate(o.pupsDob);
+    if (!o.pupsDob && (!plug || m.plugUnsure) && m.pregStatus && B.PREG_EST[m.pregStatus]) {
+      const e = B.PREG_EST[m.pregStatus]; o.est = { from: addDays(todayISO(), e.from), to: addDays(todayISO(), e.to), label: e.label };
+    }
+    return o;
+  }
+  function pupCounts(m) {
+    const cur = (m.pupsCurrent !== "" && m.pupsCurrent != null) ? m.pupsCurrent : m.pupsBorn;
+    return (m.pupsBorn !== "" && m.pupsBorn != null) ? `${m.pupsBorn}${(cur !== "" && cur != null && cur != m.pupsBorn) ? `→${cur}` : ""}` : "";
+  }
+  function pupsMismatch(m, info) {   // the cage's litter differs from what you recorded
+    const lit = info && info.dam.litter; if (!lit) return null;
+    const mDob = lit.dob || "", mCount = lit.count ? String(lit.count) : "";
+    if (!mDob && mCount === "") return null;
+    const recDob = m.pupsDob || "", recCount = String((m.pupsCurrent !== "" && m.pupsCurrent != null) ? m.pupsCurrent : (m.pupsBorn ?? ""));
+    const dobDiff = mDob && mDob !== recDob, cntDiff = mCount !== "" && mCount !== recCount;
+    return (dobDiff || cntDiff) ? { mDob, mCount, dobDiff, cntDiff } : null;
+  }
+  /* "Update cage" = the opposite of "use cage data": what this record's pup numbers would do to the cage's litter.
+       record has a DOB            → { edit:{dob?, count?} }  the litter takes the record's DOB, and its number when the record has one (pups now, else born)
+       record has no pup data at all → { remove:true }          the litter would be deleted from the cage
+       only a number (no DOB), a timed record, or no litter → null (nothing safe to send)
+     `was` = the cage's litter as it is now. The UI always asks first. */
+  function pupsToCage(m, info) {
+    const lit = info && info.dam && info.dam.litter; if (m.timed || !lit || !lit.uid) return null;
+    const dob = m.pupsDob || "", cur = (m.pupsCurrent !== "" && m.pupsCurrent != null) ? m.pupsCurrent : m.pupsBorn, count = (cur === "" || cur == null) ? "" : String(cur).trim();
+    const was = { dob: lit.dob || "", count: lit.count || 0 };
+    if (!dob) return count === "" ? { uid: lit.uid, remove: true, was } : null;
+    const edit = {}; if (dob !== was.dob) edit.dob = dob; if (count !== "" && count !== String(was.count)) edit.count = count;
+    return Object.keys(edit).length ? { uid: lit.uid, edit, was } : null;
+  }
+  function timedStages(m) {   // stages across ALL mating chances; not-pregnant matings contribute nothing
+    const out = [];
+    (m.matings || []).forEach((mt, mi) => {
+      if (!mt.plug || mt.notPreg) return;
+      B.ESTAGES.forEach(([lab, off, cls]) => out.push({ lab, off, cls, date: addDays(mt.plug, off), plug: mt.plug, confirmed: !!mt.confirmed, male: mt.male || "", maleGeno: mt.maleGeno || "", mi }));
+    });
+    return out;
+  }
+
+  /* ---------- roster: one entry per dam card ---------- */
+  function damInfos(colony) {
+    const out = [], seen = new Set();
+    for (const cage of colony.cages) {
+      if (cage.type !== "breeding" && cage.type !== "timed") continue;
+      const b = B.cageBreeding(cage), maleInCage = b.males.length > 0;
+      const dams = b.dams.length ? b.dams : [{ uid: "", tag: "", genotype: "", dob: "", msjPreg: false, setup: "", plug: "", e125: "", targetDob: "", litter: null }];
+      for (const dam of dams) {
+        const key = dam.uid || `cage:${cage.id}`; if (seen.has(key)) continue; seen.add(key);
+        out.push({ key, cage, dam, maleInCage });
+      }
+    }
+    return out;
+  }
+  const addSection = (m, k) => { if (!m.sections.includes(k)) m.sections.push(k); };
+  /* cage data supplements a record ONLY when the record is empty and the data is new (so clearing a field sticks) */
+  function supplement(rec, info) {
+    if (rec.timed) return;
+    const d = info.dam;
+    if (!rec.plugDate && d.plug && rec.src.plug !== d.plug) { rec.plugDate = d.plug; rec.src.plug = d.plug; addSection(rec, "plug"); }
+    if (!rec.pupsDob && d.litter && rec.src.pups !== d.litter.dob) {
+      rec.pupsDob = d.litter.dob; rec.src.pups = d.litter.dob;
+      if (rec.pupsBorn === "") rec.pupsBorn = d.litter.count ? String(d.litter.count) : "";
+      if (rec.pupsCurrent === "") rec.pupsCurrent = d.litter.count ? String(d.litter.count) : "";
+      addSection(rec, "pups");
+    }
+  }
+  function recordFor(colony, info) {
+    const br = ensureBreeding(colony);
+    const snap = { strain: info.cage.strain, cageId: info.cage.id, cageShort: info.cage.short, tag: info.dam.tag, genotype: info.dam.genotype, dob: info.dam.dob };
+    let rec = br.dams[info.key];
+    if (!rec) rec = br.dams[info.key] = ensureRec({ timed: info.cage.type === "timed", snap }); else { ensureRec(rec); rec.snap = snap; }
+    supplement(rec, info);
+    return rec;
+  }
+  function roster(colony, opts = {}) {
+    const br = ensureBreeding(colony), infos = damInfos(colony), live = new Set(infos.map(i => i.key)), out = [];
+    for (const info of infos) {
+      const rec = recordFor(colony, info);
+      out.push({ key: info.key, strain: info.cage.strain, cageId: info.cage.id, short: info.cage.short, tag: info.dam.tag, genotype: info.dam.genotype, dob: info.dam.dob, rec, info, gone: false, manual: !!rec.manual });
+    }
+    for (const [key, rec0] of Object.entries(br.dams)) {
+      if (live.has(key)) continue;
+      const rec = ensureRec(rec0), s = rec.snap || {};
+      out.push({ key, strain: s.strain || "(unknown)", cageId: s.cageId || "", short: s.cageShort || (s.cageId ? MH.msj.shortCage(s.cageId) : "?"), tag: s.tag || "", genotype: s.genotype || "", dob: s.dob || "", rec, info: null, gone: !rec.manual, manual: !!rec.manual });
+    }
+    return opts.showHidden ? out : out.filter(e => !e.rec.hidden);
+  }
+  function strainNames(colony, entries) {
+    const set = new Set(colony.cages.map(c => c.strain)); Object.keys(ensureBreeding(colony).strains).forEach(n => set.add(n)); entries.forEach(e => set.add(e.strain)); return [...set];
+  }
+  const cageMale = (colony, e) => { const o = (ensureBreeding(colony).cages[e.cageId] || {}).maleOverride; return o == null ? !!(e.info && e.info.maleInCage) : o; };
+
+  /* ---------- calendar events ---------- */
+  function collectEvents(entries) {
+    const evs = [];
+    for (const e of entries) {
+      if (e.gone) continue;
+      const m = e.rec, o = compute(m), tag = `c${e.short} #${e.tag}`;
+      if (m.timed) {
+        timedStages(m).forEach(st => evs.push({ date: st.date, type: st.lab, plug: st.plug, cls: st.cls, tent: (!st.confirmed && st.lab !== "E12.5"), strain: e.strain, cageShort: e.short, cageId: e.cageId, earTag: e.tag, short: st.lab,
+          id: `${e.cageId}|${e.tag}|${st.plug}|${st.lab}`, entry: e,
+          text: `${tag} · ${st.lab} (plug ${fmtMD(st.plug)}${st.male ? ` ♂${st.male}${st.maleGeno ? ` ${st.maleGeno}` : ""}` : ""}, ${e.strain})${st.confirmed ? " ✓ confirmed" : " — target/unconfirmed"}` }));
+        continue;
+      }
+      const push = (date, type) => evs.push({ date, type, cls: TYPE_CLS[type], strain: e.strain, cageShort: e.short, cageId: e.cageId, earTag: e.tag, short: TYPE_SHORT[type], id: `${e.cageId}|${e.tag}|${type}`, entry: e, text: `${tag} · ${TYPE_LABEL[type]} (${e.strain})` });
+      if (o.e125) push(o.e125, "e125");
+      if (o.targetDob) push(o.targetDob, "target");
+      if (o.wean) push(o.wean, "wean");
+    }
+    return evs;
+  }
+  function collectEstRanges(entries) {
+    const rs = [];
+    for (const e of entries) {
+      if (e.gone) continue; const o = compute(e.rec);
+      if (o.est) rs.push({ from: o.est.from, to: o.est.to, strain: e.strain, cageShort: e.short, cageId: e.cageId, earTag: e.tag, id: `${e.cageId}|${e.tag}|est`, text: `c${e.short} #${e.tag} · est delivery ${fmtMD(o.est.from)}–${fmtMD(o.est.to)} (${e.strain})` });
+    }
+    return rs;
+  }
+  function maleUsage(entries) {
+    const males = {};
+    for (const e of entries) {
+      if (e.gone || !e.rec.timed) continue;
+      for (const mt of e.rec.matings) {
+        const male = (mt.male || "").trim(); if (!male) continue;
+        const g = males[male] || (males[male] = { tag: male, geno: mt.maleGeno || "", last: "", count: 0, users: new Set() });
+        if (mt.maleGeno && !g.geno) g.geno = mt.maleGeno;
+        g.count++;
+        const d = [mt.plug, mt.out, mt.in].filter(Boolean).sort().pop() || ""; if (d > g.last) g.last = d;
+        g.users.add(`c${e.short} #${e.tag || "—"}`);
+      }
+    }
+    return Object.values(males).sort((a, b) => (b.last || "").localeCompare(a.last || "") || a.tag.localeCompare(b.tag));
+  }
+  /* to-do list for the Cages tab: overdue weans (litter still in its cage) + everything due within `horizon` days */
+  function upcoming(colony, horizon = 21) {
+    const today = todayISO(), end = addDays(today, horizon), overdue = [], items = [];
+    for (const ev of collectEvents(roster(colony))) {
+      const who = ev.earTag ? `#${ev.earTag} ` : "", e = ev.entry;
+      const kind = ev.type === "target" ? "dob" : ev.type === "e125" || ev.type === "E12.5" ? "e125" : ev.type === "wean" ? "wean" : "es";
+      const label = kind === "wean" ? "WEAN" : kind === "dob" ? "DOB" : kind === "e125" ? "E12.5" : ev.type;
+      const text = kind === "wean" ? `${who}wean P21${pupCounts(e.rec) ? ` · ${pupCounts(e.rec)} pups` : ""} (born ${fmtMD(e.rec.pupsDob)})`
+        : kind === "dob" ? `${who}target DOB (plug ${fmtMD(e.rec.plugDate)})` : kind === "e125" ? `${who}E12.5 check${e.rec.timed ? "" : ` (plug ${fmtMD(e.rec.plugDate)})`}` : `${who}${ev.type} timed${ev.tent ? " · unconfirmed" : ""}`;
+      const it = { cageId: ev.cageId, short: ev.cageShort, strain: ev.strain, kind, label, date: ev.date, text };
+      if (kind === "wean" && ev.date < today && e.info && e.info.dam.litter) overdue.push(it);
+      else if (ev.date >= today && ev.date <= end) items.push(it);
+    }
+    overdue.sort((a, b) => a.date.localeCompare(b.date));
+    items.sort((a, b) => a.date.localeCompare(b.date) || a.short.localeCompare(b.short));
+    return { overdue, items };
+  }
+
+  /* ---------- plain-text status (print worksheet) ---------- */
+  function plainStatus(m) {
+    const o = compute(m), parts = [];
+    if (m.timed) {
+      parts.push("TIMED");
+      const plugged = m.matings.filter(x => x.plug && !x.notPreg);
+      if (plugged.length) plugged.forEach(x => parts.push(`${x.male ? "♂" + x.male + (x.maleGeno ? ` (${x.maleGeno})` : "") + " " : ""}plug ${fmtMD(x.plug)} → E12.5 ${fmtMD(addDays(x.plug, 12))}, E14.5 ${fmtMD(addDays(x.plug, 14))}, E16.5 ${fmtMD(addDays(x.plug, 16))}, E19.5 ${fmtMD(addDays(x.plug, 19))}${x.confirmed ? " ✓" : ""}`));
+      else { const inCage = m.matings.filter(x => x.in && !x.notPreg); parts.push(inCage.length ? `${inCage.length} mating set-up, no plug` : "no mating / not pregnant"); }
+      const np = m.matings.filter(x => x.notPreg).length; if (np) parts.push(`${np} not pregnant ✗`);
+      return parts.join("; ");
+    }
+    if (o.pupsDob) { const c = pupCounts(m); parts.push(`DOB ${fmtMD(o.pupsDob)}${c ? `, ${c}` : ""}, wean ${fmtMD(o.wean)}`); }
+    else {
+      if (o.plug) parts.push(`plug${o.plugUnsure ? "?" : ""} ${fmtMD(o.plug)} → E12.5 ${fmtMD(o.e125)}, target DOB ${fmtMD(o.targetDob)}`);
+      if (o.est) parts.push(`${o.plug ? "alt " : ""}est DOB ${fmtMD(o.est.from)}–${fmtMD(o.est.to)} [${o.est.label}]`);
+    }
+    if (m.maleRecorded && m.maleIntroDate && !o.plug && !o.pupsDob) parts.push(`male in ${fmtMD(m.maleIntroDate)}`);
+    return parts.join("; ");
+  }
+
+  /* records are created automatically for every dam; only count the ones you have actually edited (used to decide whether an import would overwrite your work) */
+  const pristine = r => !r.notes && !r.follow && !r.plugSeen && !r.preg && !r.kids && !r.plugFollow && !r.manual && !r.hidden && !r.matings.length && !Object.keys(r.weightLog).length
+    && !r.pregStatus && !r.plugUnsure && !r.maleIntroDate && !r.maleRecorded && (r.plugDate || "") === (r.src.plug || "") && (r.pupsDob || "") === (r.src.pups || "");
+  function meaningfulCount(colony) { return Object.values(ensureBreeding(colony).dams).filter(r => !pristine(ensureRec(r))).length; }
+
+  /* ---------- mutations used by the UI ---------- */
+  function addManualDam(colony, strain, short, tag, genotype) {
+    const br = ensureBreeding(colony), cageId = `B_${short}`, key = `man:${cageId}|${tag}`;
+    if (br.dams[key] || damInfos(colony).some(i => i.cage.id === cageId && i.dam.tag === tag)) throw new Error("That cage / ear tag is already tracked.");
+    br.dams[key] = ensureRec({ manual: true, snap: { strain, cageId, cageShort: short, tag, genotype: genotype || "", dob: "" } });
+    br.strains[strain] = br.strains[strain] || { purpose: "", notes: "", collapsed: false }; return key;
+  }
+  function removeEntry(colony, e) {   // live dam -> hide (cage data is untouched); gone / manual -> delete the record
+    const br = ensureBreeding(colony);
+    if (e.info && !e.manual) br.dams[e.key].hidden = true; else delete br.dams[e.key];
+  }
+
+  /* re-opening an .msj: carry your breeding records over to the new colony (match cage + tag, else the same tag moved within the mouseline) */
+  function carryBreeding(old, fresh) {
+    const ob = old && old.breeding; if (!ob || !Object.keys(ob.dams || {}).length) return 0;
+    const nb = ensureBreeding(fresh); nb.weekOf = ob.weekOf || ""; nb.strains = ob.strains || {}; nb.cages = ob.cages || {};
+    const infos = damInfos(fresh); let n = 0;
+    for (const [key, rec] of Object.entries(ob.dams)) {
+      const s = rec.snap || {};
+      const hit = rec.manual ? null : infos.find(i => i.cage.id === s.cageId && i.dam.tag === s.tag) || (s.tag ? infos.find(i => i.dam.tag === s.tag && i.cage.strain === s.strain && !(i.key in ob.dams)) : null);
+      const nk = hit ? hit.key : key; if (!(nk in nb.dams)) { nb.dams[nk] = rec; n++; }
+    }
+    return n;
+  }
+
+  /* ---------- import a breeding-tracker .json (cage id + ear tag -> dam uid) ---------- */
+  const isTrackerJson = o => !!o && o.format !== "mousehub" && Array.isArray(o.strains) && o.strains.every(s => Array.isArray(s.cages));
+  function importTrackerJson(colony, obj) {
+    const br = { weekOf: obj.weekOf || "", strains: {}, cages: {}, dams: {} }, infos = damInfos(colony);
+    let moms = 0, matched = 0;
+    for (const s of obj.strains) {
+      br.strains[s.name] = { purpose: s.purpose || "", notes: s.notes || "", collapsed: !!s.collapsed };
+      for (const c of s.cages) {
+        br.cages[c.cageId] = { notes: c.notes || "", maleOverride: c.maleOverride == null ? null : !!c.maleOverride };
+        for (const m of c.moms || []) {
+          moms++;
+          const { earTag, genotype, dob, fromMsj, msjSetup, msjPupsDob, msjPupsCount, msjPreg, gone, lastEdited, matingRecords, ...rest } = m;
+          const rec = ensureRec(structuredClone(rest));
+          const hit = infos.find(i => i.cage.id === c.cageId && i.dam.tag === (earTag || ""));
+          const key = hit ? hit.key : `orph:${c.cageId}|${earTag || ""}`; if (hit) matched++;
+          rec.snap = { strain: s.name, cageId: c.cageId, cageShort: c.cageShort || MH.msj.shortCage(c.cageId), tag: earTag || "", genotype: genotype || "", dob: dob || "" };
+          br.dams[key] = rec;
+        }
+      }
+    }
+    colony.breeding = br; return { moms, matched, gone: moms - matched };
+  }
+
+  MH.tracker = { SECTIONS, STAGES, stageOn, setStage, TYPE_LABEL, TYPE_SHORT, TYPE_CLS, ES_CLS, cmpET, ensureBreeding, ensureRec, compute, pupCounts, pupsMismatch, pupsToCage, timedStages, damInfos, recordFor, roster, strainNames, cageMale,
+    collectEvents, collectEstRanges, maleUsage, upcoming, plainStatus, meaningfulCount, addManualDam, removeEntry, carryBreeding, isTrackerJson, importTrackerJson };
+})(window.MH = window.MH || {});
