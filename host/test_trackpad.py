@@ -200,5 +200,44 @@ class ApiMethods(unittest.TestCase):
             api.shutdown()
 
 
+class CheckScript(unittest.TestCase):
+    """host/check_trackpad.py: the Terminal helper for the first run on a Mac (zero on the finger, show the net grams, suggest the correction factor)."""
+
+    def go(self, argv, **patch):
+        import check_trackpad as ck
+        old = {k: getattr(ck, k) for k in patch}
+        for k, v in patch.items():
+            setattr(ck, k, v)
+        lines = []
+        try:
+            code = ck.main(argv, out=lines.append)
+        finally:
+            for k, v in old.items():
+                setattr(ck, k, v)
+        return code, "\n".join(lines)
+
+    @unittest.skipIf(sys.platform == "darwin", "this is the not-a-Mac path")
+    def test_not_a_mac_says_so_and_fails(self):
+        code, text = self.go([])
+        self.assertEqual(code, 1); self.assertIn("only works on a Mac", text)
+
+    def test_simulated_run_zeroes_on_the_finger_and_suggests_the_factor(self):
+        code, text = self.go(["--fake", "--known", "25", "--seconds", "3"], TARE_S=0.3, HOLD_S=0.5, SIM_FINGER_AT=0.2, SIM_LOAD=(0.8, 2.2))
+        self.assertEqual(code, 0, text)
+        self.assertIn("zeroed at 12.0 g", text); self.assertIn("steady at 25.0 g", text)
+        self.assertIn("correction factor = 25 / 25.0 = 1.000", text); self.assertIn("frames received", text)
+
+    def test_a_trackpad_that_sends_nothing_is_reported(self):
+        import check_trackpad as ck
+        quiet = tp.FakeTrackpad()                       # started, but nobody calls sim(): zero frames
+        orig = ck.trackpad.make_trackpad
+        ck.trackpad.make_trackpad = lambda fake=False: quiet
+        try:
+            code, text = self.go(["--seconds", "0.5"])
+        finally:
+            ck.trackpad.make_trackpad = orig
+        self.assertEqual(code, 1); self.assertIn("the trackpad sent nothing", text)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=1)
