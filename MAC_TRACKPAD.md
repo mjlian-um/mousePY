@@ -5,7 +5,13 @@
 > The idea comes from [TrackWeight](https://github.com/KrishKrosh/TrackWeight): a Force Touch trackpad reports how hard something presses on it, in grams — but only while a finger is touching it. So you rest one finger on the pad, the app zeroes on it, then you put the mouse (in a small cup) on the pad.
 > It is a convenient bench scale, not a lab balance. **Check it once against a real weight (step 6) before you trust it for an experiment.**
 
-## What you need
+## Two ways to get MouseHub on the Mac
+* **A · The app (recommended — no Python, no Terminal).** Download `MouseHub-<version>-macos-arm64.dmg` from the repository's *Releases* page (Apple Silicon Macs: M1 or newer), open it, drag **MouseHub** onto *Applications*. First start: **right-click the app → Open → Open** (macOS 15: *System Settings → Privacy & Security → Open Anyway*), because the app is not notarised. Then go straight to **step 2** below. *(Releases appear once the build in `packaging/README.md` has been run.)*
+* **B · From the source code** (Intel Macs, or no Release yet): steps 1–5 as written below; this needs Python.
+
+With A, the "app that needs permission" in the troubleshooting table is **MouseHub**, not Terminal, and the test script of step 3 is not included — use the weighing window itself, it shows the live reading.
+
+## What you need (way B; with A only the first point)
 * A MacBook with a **Force Touch trackpad** (the pad does not really move down: it "clicks" with a vibration, the same everywhere on the pad — almost every MacBook of the last years). A Magic Trackpad plugged into a Mac also works. A Magic Mouse or the Touch Bar does not.
 * **Python 3.9 or newer** from [python.org/downloads](https://www.python.org/downloads/) (the macOS installer).
 * Internet, the first time only (MouseHub fetches its one component, *pywebview*).

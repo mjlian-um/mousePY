@@ -12,8 +12,14 @@ backups/
 recovery/
 breeding_*.json
 
+# What packaging/build.py makes (the downloads go to GitHub Releases, not into git)
+/dist/
+/build/
+/release/
+
 # Installers / editor / OS leftovers
 *.exe
+*.dmg
 .DS_Store
 Thumbs.db
 .vscode/

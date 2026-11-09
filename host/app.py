@@ -21,7 +21,9 @@ import storage  # noqa: E402
 import trackpad  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
-INDEX = HERE.parent / "index.html"
+FROZEN = bool(getattr(sys, "frozen", False))                                # True in the packaged app (packaging/build.py), False when run from source
+ROOT = Path(getattr(sys, "_MEIPASS", HERE.parent)) if FROZEN else HERE.parent   # the folder that holds index.html, styles.css and src/
+INDEX = ROOT / "index.html"
 VERSION = "0.3"
 # pywebview only accepts  "Words and spaces (*.ext;*.ext)"  here — any other character in the description (a "/", a "-"...) makes the dialog raise
 # and nothing opens. host/test_storage.py checks these strings against pywebview's own parser.

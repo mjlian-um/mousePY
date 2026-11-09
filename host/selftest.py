@@ -14,7 +14,7 @@ import storage
 
 EXIT_CODE = 1
 HERE = Path(__file__).resolve().parent
-MSJ = HERE.parent.parent / "2026-11.msj"   # your real file (read only); the test saves its own copies in a temp folder
+MSJ = Path(os.environ.get("MOUSEHUB_TEST_MSJ") or HERE.parent.parent / "2026-11.msj")   # your real file (read only); the test saves its own copies in a temp folder
 
 
 class FakeGui:
@@ -540,9 +540,14 @@ def run(window, api):
         except Exception:
             pass
         bad = [r for r in results if not r[1]]
-        for name, ok, detail in results:
-            print(("PASS  " if ok else "FAIL  ") + name + detail)
-        print(f"\nSELFTEST {'OK' if not bad else 'FAILED'}: {len(results) - len(bad)} passed, {len(bad)} failed")
+        lines = [("PASS  " if ok else "FAIL  ") + name + detail for name, ok, detail in results]
+        lines += ["", f"SELFTEST {'OK' if not bad else 'FAILED'}: {len(results) - len(bad)} passed, {len(bad)} failed"]
+        print("\n".join(lines))
+        if os.environ.get("MOUSEHUB_SELFTEST_OUT"):   # the packaged app has no console: the report goes to this file instead (packaging/build.py --test)
+            try:
+                Path(os.environ["MOUSEHUB_SELFTEST_OUT"]).write_text("\n".join(lines) + "\n", encoding="utf-8")
+            except OSError:
+                pass
         EXIT_CODE = 0 if not bad else 1
         api._dirty = False   # the window's "unsaved changes - quit anyway?" prompt would wait for a person; nobody is there
         api.shutdown()

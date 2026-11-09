@@ -2,7 +2,18 @@
 
 Cage management + breeding tracker in one app, for a team sharing one data file on a network drive.
 
-## Run it
+## Install (no Python needed)
+
+Download from this repository's **Releases** page (GitHub → right-hand side → *Releases*):
+
+| | Download | Then |
+|---|---|---|
+| **Windows** | `MouseHub-<version>-windows-x64-setup.exe` | Run it (installs just for you, no administrator rights; Start menu + optional desktop icon; uninstall in *Settings → Apps*). Or take the `.zip`: unpack anywhere and run `MouseHub.exe`. Windows may say *"Windows protected your PC"* because the app is not code-signed: **More info → Run anyway**. Needs Microsoft's *WebView2 runtime*, which Windows 11 and up-to-date Windows 10 already have. |
+| **macOS** (Apple Silicon: M1 or newer) | `MouseHub-<version>-macos-arm64.dmg` | Open it and drag **MouseHub** onto *Applications*. The first time, macOS says it cannot check the app (not notarised): **right-click the app → Open → Open** (macOS 15: *System Settings → Privacy & Security → Open Anyway*). |
+
+To update, install the new version over the old one; your settings and data are not touched (they live in `%APPDATA%\MouseHub` / `~/Library/Application Support/MouseHub` and on the share). How these downloads are made: [packaging/README.md](packaging/README.md).
+
+## Run it from the source code (developers, or when there is no download for your computer)
 
 | | First time | Every time |
 |---|---|---|
@@ -55,4 +66,4 @@ On a computer without a Mac trackpad the ⚖ buttons are hidden; to see and try 
 * Per computer (not on the share): `%APPDATA%\MouseHub` (Windows) / `~/Library/Application Support/MouseHub` (macOS): settings + recovery copies.
 
 ## Known limits
-Tested on Windows only; **the real trackpad reading has never been run on a Mac** (only with Apple's library stood in for, and with a simulated trackpad in the real window); the macOS window, `open smb://…` mounting and `/Volumes` paths are unit-tested with stand-ins but not yet run on a Mac. Not packaged as `.exe`/`.app` yet (the launchers above build a private Python environment on first run).
+Tested on Windows only; **the real trackpad reading has never been run on a Mac** (only with Apple's library stood in for, and with a simulated trackpad in the real window); the macOS window, `open smb://…` mounting and `/Volumes` paths are unit-tested with stand-ins but not yet run on a Mac. The packaged Windows app (PyInstaller) was built and passed the whole self-test here; the **Windows setup.exe, the Mac .dmg and the GitHub build workflow have not been run yet** (they need Inno Setup / a Mac / GitHub). The apps are not code-signed (see packaging/README.md).
