@@ -25,7 +25,7 @@ I used PyInstaller for both systems (one recipe, `mousehub.spec`) instead of py2
 python -m pip install -r host/requirements-build.txt
 python packaging/build.py --test --package
 ```
-* Windows: `dist\MouseHub\MouseHub.exe`, then in `release\`: `MouseHub-<ver>-windows-x64.zip`, and `...-setup.exe` if **Inno Setup 6** is installed (jrsoftware.org).
+* Windows: `dist\MouseHub\MouseHub.exe`, then in `release\`: `MouseHub-<ver>-windows-x64.zip`, and `...-setup.exe` if **Inno Setup 6** is installed (jrsoftware.org; the 6.x line, not 7). It installs for your user only with `innosetup-6.7.4.exe /VERYSILENT /CURRENTUSER`, and `build.py` finds it under `%LOCALAPPDATA%\Programs\Inno Setup 6`.
 * Mac: `dist/MouseHub.app`, then `release/MouseHub-<ver>-macos-<arch>.dmg`. (A Mac app can only be built on a Mac.)
 * `--test` starts the built app's hidden-window self-test. With `MOUSEHUB_TEST_MSJ=<path to your .msj>` it is the full 93-check test; without it, a short check that the page and Python bridge come up.
 * `--console` makes a build that keeps a text window, for when a build will not start.
@@ -38,10 +38,12 @@ python packaging/build.py --test --package
 
 ## What is and is not verified
 * Verified on Windows: the PyInstaller build, the whole 93-check self-test inside the built app (windowed and console builds), starting it from a fresh folder with no Python on the PATH, and the `.zip`.
-* **Not run yet:** `installer.iss` (Inno Setup is not installed on the build computer), the Mac build and `.dmg`, and the GitHub workflow itself. Expect to fix small things on the first run of each; send the log.
+* Verified on Windows (Inno Setup 6.7.4): `installer.iss` compiles (`MouseHub-<ver>-windows-x64-setup.exe`, 11.8 MB); a **silent per-user install** (no administrator rights) puts the app in `%LOCALAPPDATA%\Programs\MouseHub` with a Start-menu shortcut and an *Apps & features* entry; the installed app opens its window; **installing again over it (an update)** works; the full 93-check self-test passes from the installed copy; the **uninstaller** removes the folder, the shortcut and the entry. The files the installer writes carry no "from the internet" mark.
+* **Not run yet:** clicking through the wizard pages by hand (the test used the installer's silent mode), the setup.exe when *it* has been downloaded (Windows then shows its SmartScreen prompt first, which cannot be answered in an unattended test), the Mac build and `.dmg`, and the GitHub workflow itself (it installs Inno Setup 6.7.1 with Chocolatey, pinned to the 6.x line). Expect to fix small things on the first run of each; send the log.
 
 ## Warnings your users will see (no code signing yet)
 * **Windows SmartScreen**: *"Windows protected your PC"* → *More info → Run anyway*. A purchased code-signing certificate (or a free open-source programme such as SignPath) removes it; not set up.
+* **A `.zip` that was downloaded or sent by e-mail / chat**: Windows marks every unpacked file "from the internet", and then the app fails at start with `RuntimeError: Failed to resolve Python.Runtime.Loader.Initialize from …\_internal\pythonnet\runtime\Python.Runtime.dll` (the .NET part that opens the window refuses blocked files). Reproduced here by marking a good build the same way (`Set-Content <dll> -Stream Zone.Identifier "[ZoneTransfer]`r`nZoneId=3"`) and fixed by unblocking it. The app now shows a plain message with the ready-to-paste command instead of the traceback. Fix for the user: **right-click the `.zip` → Properties → tick *Unblock* → OK, then unpack it** (or, for an already unpacked folder, PowerShell: `Get-ChildItem -Recurse 'C:\path\to\MouseHub' | Unblock-File`). The `setup.exe` installer does not have this problem (files an installer writes carry no mark), so prefer it for the team.
 * **macOS Gatekeeper**: not notarised, so right-click → Open the first time. Removing it needs an Apple Developer account (99 USD/year) and notarisation in the workflow; not set up. PyInstaller signs the app "ad hoc", which Apple Silicon needs before it will start any program (not checked here, no Mac).
 * **Intel Macs**: only an Apple Silicon (arm64) build is made. An Intel one needs a second matrix line with an Intel runner, or run from source.
 * The packaged app is the program only. Data, settings and recovery copies stay where they always were.

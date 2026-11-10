@@ -30,7 +30,8 @@ OutputBaseFilename={#OutputName}
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
-ArchitecturesInstallIn64BitMode=x64
+ArchitecturesAllowed=x64compatible
+ArchitecturesInstallIn64BitMode=x64compatible
 UninstallDisplayIcon={app}\MouseHub.exe
 ; settings, recovery copies and the data file live outside this folder (%APPDATA%\MouseHub and your share), so an update or an uninstall never touches them
 

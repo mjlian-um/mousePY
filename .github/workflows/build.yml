@@ -36,12 +36,13 @@ jobs:
 
       - name: Install Inno Setup (Windows installer builder)
         if: runner.os == 'Windows'
-        run: choco install innosetup --no-progress -y
+        run: choco install innosetup --version=6.7.1 --no-progress -y   # pinned to the 6.x line packaging/installer.iss is written for (7.x installs elsewhere)
 
       - name: Unit tests
         run: |
           python host/test_storage.py
           python host/test_trackpad.py
+          python host/test_startup.py
 
       - name: Build the app and make the download files
         run: python packaging/build.py --package --require-installer

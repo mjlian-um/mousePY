@@ -303,6 +303,55 @@ def make_window(api: Api, hidden: bool = False):
     return window
 
 
+def startup_failure_text(exc: BaseException, app_dir: Path = Path(sys.executable).parent, frozen: bool = FROZEN, platform: str = sys.platform) -> str:
+    """Plain-language message for 'the window library could not start' (instead of a raw Python traceback in a dialog).
+    Commonest real cause on Windows: the packaged app came out of a .zip that was downloaded / e-mailed / sent by chat, so Windows marked every
+    file in it 'from the internet' (Zone.Identifier) and the .NET runtime then refuses to load pythonnet's Python.Runtime.dll
+    ('Failed to resolve Python.Runtime.Loader.Initialize'). Reproduced by marking the files of a good build the same way; unblocking fixes it."""
+    last = (str(exc).strip().splitlines() or [type(exc).__name__])[0]
+    detail = f"\n\nTechnical detail: {type(exc).__name__}: {last[:300]}"
+    if platform != "win32":
+        return f"MouseHub could not open its window.{detail}"
+    chain, e = [], exc
+    while e is not None and len(chain) < 6:
+        chain.append(str(e)); e = e.__cause__ or e.__context__
+    blocked = any(("Python.Runtime" in s or "clr_loader" in s or "pythonnet" in s) for s in chain)
+    if blocked:
+        where = str(app_dir) if frozen else "<the MouseHub folder>"      # the folder that holds MouseHub.exe (and _internal\)
+        return ("MouseHub could not open its window, probably because Windows has blocked its program files. That happens when the .zip was "
+                "downloaded or sent by e-mail / chat, and it is easy to fix (once):\n\n"
+                "1) Close this message.\n"
+                "2) Open PowerShell (Start menu → type PowerShell) and run:\n\n"
+                f"Get-ChildItem -Recurse '{where}' | Unblock-File\n\n"
+                "3) Start MouseHub again.\n\n"
+                "(Or delete the unpacked folder, right-click the .zip → Properties → tick Unblock → OK, and unpack it again. The setup.exe installer "
+                "does not have this problem.)" + detail)
+    return ("MouseHub could not open its window.\n\nIt needs Microsoft's WebView2 runtime (Windows 11 and an up-to-date Windows 10 already have it; "
+            "otherwise install it from microsoft.com/edge/webview2). If that is not the reason, send this text to whoever looks after MouseHub." + detail)
+
+
+def _message_box(text: str) -> None:
+    import ctypes
+    ctypes.windll.user32.MessageBoxW(0, text, "MouseHub", 0x10)   # MB_ICONERROR
+
+
+def show_startup_failure(exc: BaseException, box=None) -> str:
+    """Tell the user in a message box (the packaged app has no console) and also print it; then the caller exits. `box` = stand-in for tests."""
+    text = startup_failure_text(exc)
+    try:      # the packaged app has no console (stderr may be missing or cp1252), so printing must never be what fails
+        print(text.encode("ascii", "replace").decode("ascii"), file=sys.stderr)
+    except Exception:  # noqa: BLE001
+        pass
+    if box is None and sys.platform == "win32":
+        box = _message_box
+    if box is not None:
+        try:
+            box(text)
+        except Exception:  # noqa: BLE001
+            pass
+    return text
+
+
 def main():
     ap = argparse.ArgumentParser(description="MouseHub desktop app")
     ap.add_argument("--selftest", action="store_true", help="drive the real window + Python storage end to end, then exit")
@@ -319,7 +368,16 @@ def main():
         webview.start(selftest.run, (window, api), debug=False)
         sys.exit(selftest.EXIT_CODE)
     make_window(api)
-    webview.start(debug=args.debug)
+    try:
+        webview.start(debug=args.debug)
+    except Exception as e:  # noqa: BLE001  - the GUI library itself could not start: say why in plain words, not as a traceback
+        try:
+            import traceback
+            traceback.print_exc()
+        except Exception:  # noqa: BLE001
+            pass
+        show_startup_failure(e)
+        sys.exit(2)
 
 
 if __name__ == "__main__":
