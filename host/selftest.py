@@ -83,7 +83,7 @@ def run(window, api):
             document.getElementById('btnOpen').click();
             for (let i = 0; i < 60 && !(MH.app.S.colony && MH.app.S.colony.cages.length); i++) await new Promise(r => setTimeout(r, 200));
             R.cages = MH.app.S.colony ? MH.app.S.colony.cages.length : 0; R.overlay = !!document.querySelector('.overlay');""")
-        check("the Open button shows the native dialog (valid file filter) and loads the chosen file", r["cages"] == 127 and not r["overlay"] and fake.calls and fake.calls[0]["kind"] == "open"
+        check("the Open button shows the native dialog (valid file filter) and loads the chosen file", r["cages"] == 131 and not r["overlay"] and fake.calls and fake.calls[0]["kind"] == "open"
               and fake.calls[0]["file_types"] == tuple(g["TYPES"]), (r, fake.calls))
         r = run_js(window, "const x = await window.pywebview.api.pick_open(); R.ok = x.ok; R.path = x.path;")
         check("cancelling the Open dialog is not an error", r["ok"] is True and r["path"] is None, r)
@@ -113,7 +113,7 @@ def run(window, api):
             for (let i = 0; i < 40 && !MH.app.S.path; i++) await new Promise(r => setTimeout(r, 150));
             await new Promise(r => setTimeout(r, 300));
             R.path = MH.app.S.path; R.dirty2 = MH.app.S.dirty; R.banner = document.getElementById('banner').innerText; R.overlay = !!document.querySelector('.overlay');""")
-        check("real .msj opens in the native window (127 cages) and has no save path yet", (r["cages"], r["pathAfterMsj"], r["dirty0"]) == (127, None, False), r)
+        check("real .msj opens in the native window (131 cages = the 2026-11-09 file; update when the data file is replaced) and has no save path yet", (r["cages"], r["pathAfterMsj"], r["dirty0"]) == (131, None, False), r)
         check("the banner warned 'Not saved yet' before, and is gone after Save", "Not saved yet" in r["bannerBefore"] and "Not saved yet" not in r["banner"] and not r["overlay"], r)
         check("Save on an imported .msj asks where, writes the file, takes the lock", f1.exists() and Path(str(f1) + ".lock").exists() and r["path"] == str(f1) and r["dirty2"] is False, r)
         saved = json.loads(f1.read_text(encoding="utf-8"))

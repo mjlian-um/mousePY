@@ -288,6 +288,7 @@
           moms++;
           const { earTag, genotype, dob, fromMsj, msjSetup, msjPupsDob, msjPupsCount, msjPreg, gone, lastEdited, matingRecords, ...rest } = m;
           const rec = ensureRec(structuredClone(rest));
+          if (msjPupsDob) rec.src.pups = msjPupsDob;   // the litter the old tracker had already seen: pups you cleared there stay cleared here (only a NEW litter fills them again)
           const hit = infos.find(i => i.cage.id === c.cageId && i.dam.tag === (earTag || ""));
           const key = hit ? hit.key : `orph:${c.cageId}|${earTag || ""}`; if (hit) matched++;
           rec.snap = { strain: s.name, cageId: c.cageId, cageShort: c.cageShort || MH.msj.shortCage(c.cageId), tag: earTag || "", genotype: genotype || "", dob: dob || "" };

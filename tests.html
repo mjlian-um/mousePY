@@ -33,19 +33,20 @@ fetch("../2026-11.msj").then(r => r.text()).then(async text => {
   const col = MH.msj.parseMsj(text, "2026-11.msj");
   const st = MH.msj.colonyStats(col);
   eq("strains", st.strains, 14);
-  eq("cages", st.cages, 127);
-  eq("mice in cages", st.mice, 331);
-  eq("litters in cages", st.litters, 19);
-  eq("archived (sacrificed) mice", st.archive, 2022);
+  /* the numbers below are a snapshot of the 2026-11-09 file (they were checked against the independent pass when first written; refresh them when the data file is replaced) */
+  eq("cages", st.cages, 131);
+  eq("mice in cages", st.mice, 341);
+  eq("litters in cages", st.litters, 17);
+  eq("archived (sacrificed) mice", st.archive, 2023);
   const byType = {}; col.cages.forEach(c => byType[c.type] = (byType[c.type] || 0) + 1);
-  eq("cage types B/F/M/SM", byType, { breeding: 42, female: 46, male: 32, stud: 7 });
+  eq("cage types B/F/M/SM", byType, { breeding: 43, female: 47, male: 34, stud: 7 });
   const sex = { F: 0, M: 0, U: 0 }; col.cages.forEach(c => c.mice.forEach(m => sex[m.sex]++));
-  eq("sex counts in cages", sex, { F: 182, M: 149, U: 0 });
+  eq("sex counts in cages", sex, { F: 187, M: 154, U: 0 });
   let dams = 0, males = 0;
   col.cages.filter(c => c.type === "breeding" || c.type === "timed").forEach(c => { const b = B.cageBreeding(c); dams += b.dams.length; males += b.males.length; });
-  eq("dams in B/E cages (tracker rule)", dams, 47);
+  eq("dams in B/E cages (tracker rule)", dams, 49);
   eq("adult males in B/E cages", males, 22);
-  eq("cages that hold a litter", col.cages.filter(c => c.litters.length).length, 19);
+  eq("cages that hold a litter", col.cages.filter(c => c.litters.length).length, 17);
   // every cage with a '*'-less id has a 3-digit short number; mice that were Z:Ref'd must have resolved (tag or sex present)
   eq("no cage lacks a short number", col.cages.filter(c => !c.short).length, 0);
   eq("every mouse resolved a sex", col.cages.reduce((a, c) => a + c.mice.filter(m => !["F", "M", "U"].includes(m.sex)).length, 0), 0);
@@ -177,18 +178,19 @@ fetch("../2026-11.msj").then(r => r.text()).then(async text => {
     out.insertAdjacentHTML("beforeend", `\n(info) with your MouseJ thresholds this file has ${nOver} overcrowded cage(s) and ${nFight} potential male-fight cage(s)\n`);
   }
   /* ---------------- breeding tab: tracker records, parity numbers, ICS, carry-over ---------------- */
-  const T = MH.tracker, I = MH.ics, trk = await fetch("../breeding_2026-11-06_10-04.json").then(r => r.json());
+  const T = MH.tracker, I = MH.ics, trk = await fetch("../breeding_2026-11-09_11-44.json").then(r => r.json());
   const fromMsj = () => { O.history.reset(); return structuredClone(col); };
   eq("loose dates: 6/21 -> year filled in; 6/21/27 -> 2027; junk -> null; empty -> empty", [D.parseLoose("6/21", "2026"), D.parseLoose("6/21/27", "2026"), D.parseLoose("13/40", "2026"), D.parseLoose("", "2026")], ["2026-06-21", "2027-06-21", null, ""]);
   { // import your real breeding-tracker file
     const c = fromMsj(); eq("fresh colony: no breeding records of yours yet", T.meaningfulCount(c), 0);
     const r = T.importTrackerJson(c, trk);
-    eq("tracker import: 46 moms, 45 matched a dam in the cages, 1 not found", [r.moms, r.matched, r.gone], [46, 45, 1]);
+    eq("tracker import: 49 moms, all 49 matched a dam in the cages, none missing", [r.moms, r.matched, r.gone], [49, 49, 0]);
     eq("tracker import: strain notes + purposes carried over", [c.breeding.strains["Col2a1 x mTmG"].purpose, (c.breeding.strains["Col2a1 x mTmG"].notes || "").includes("#988")], ["cross", true]);
     const keys = new Set(trk.strains.flatMap(s => s.cages.flatMap(cg => cg.moms.map(m => cg.cageId + "|" + m.earTag)))), all = T.roster(c, { showHidden: true }), mine = all.filter(e => keys.has(e.cageId + "|" + e.tag));
-    eq("PARITY with the old tracker: 102 calendar events for your tracked cages (old tracker, same data: 102)", T.collectEvents(mine).length, 102);
-    eq("PARITY: one 'gone' card (the old tracker also flags exactly 1)", all.filter(e => e.gone).length, 1);
-    eq("PARITY: 11 timed cages", mine.filter(e => e.rec.timed).length, 11);
+    /* the 11-06 data gave exactly the old tracker's numbers (102 events, 1 gone card, 11 timed); for the 11-09 data these are regression numbers of this code */
+    eq("REGRESSION (11-09 data): 95 calendar events for your tracked cages", T.collectEvents(mine).length, 95);
+    eq("REGRESSION: no 'gone' card (every record has its dam)", all.filter(e => e.gone).length, 0);
+    eq("REGRESSION: 10 timed cages", mine.filter(e => e.rec.timed).length, 10);
     eq("PARITY: plug 10/22 mom shows E12.5 11/3 + DOB 11/10", T.plainStatus(mine.find(e => e.cageId === "B2_10034-22698" && e.tag === "1234").rec), "plug 10/22 → E12.5 11/3, target DOB 11/10");
     eq("meaningfulCount sees your imported records", T.meaningfulCount(c) >= 45, true);
     // records follow the mouse
@@ -258,6 +260,17 @@ fetch("../2026-11.msj").then(r => r.text()).then(async text => {
     eq("a count of 0 is refused by the cage and leaves it alone", [throwsMsg(() => O.editLitter(c, CG, lit().uid, T.pupsToCage(e0.rec, fresh().info).edit)), lit().count], ["Please enter a valid number of pups.", was.count]);
     e0.rec.timed = true; eq("a timed record never offers Update cage", T.pupsToCage(e0.rec, fresh().info), null);
     eq("a manual record without a cage never offers it", T.pupsToCage(T.ensureRec({}), null), null);
+  }
+  { // importing an old tracker .json remembers which cage litter the tracker had already seen (so pups you cleared there are not refilled from the cage)
+    const c = fromMsj(), CG = "B_10035-00666", lit = T.roster(c).find(x => x.cageId === CG && x.tag === "1174").info.dam.litter;
+    const mk = seen => ({ weekOf: "", strains: [{ name: "x", cages: [{ cageId: CG, cageShort: "666", moms: [{ earTag: "1174", genotype: "", dob: "", msjPupsDob: seen, pupsDob: "", pupsBorn: "", pupsCurrent: "" }] }] }] });
+    const pups = () => T.roster(c).find(x => x.cageId === CG && x.tag === "1174").rec.pupsDob;
+    T.importTrackerJson(c, mk(lit.dob));
+    eq("tracker import: pups cleared in the tracker for a litter it had already seen stay cleared", pups(), "");
+    T.importTrackerJson(c, mk("2026-01-01"));
+    eq("…but a litter the tracker had NOT seen (different DOB) is filled in from the cage", pups(), lit.dob);
+    T.importTrackerJson(c, mk(""));
+    eq("a tracker file without that memory behaves as before (filled in from the cage)", pups(), lit.dob);
   }
   { // calendar file
     const c = fromMsj(); T.importTrackerJson(c, trk);

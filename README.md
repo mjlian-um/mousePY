@@ -58,7 +58,7 @@ It opens a native window. (Opening `index.html` in a browser also works, but it 
 .venv\Scripts\python host\check_share.py  Z:\MouseHub                             is YOUR network share well-behaved? (writes+deletes a hidden temp folder)
 .venv/bin/python host/check_trackpad.py [--known 20]                              (Mac) live trackpad readout; with a known weight it prints the correction factor. Nothing is saved.
 ```
-`tests.html` (serve the parent folder, e.g. `python -m http.server`, and open `/mousePY/tests.html`) runs the 190 interface/logic checks.
+`tests.html` (serve the parent folder, e.g. `python -m http.server`, and open `/mousePY/tests.html`) runs the 193 interface/logic checks (a few of them are snapshots of the current data file, e.g. "131 cages"; update those numbers when you replace the data).
 On a computer without a Mac trackpad the ⚖ buttons are hidden; to see and try the weighing window anyway: `.venv\Scripts\python host\app.py --fake-trackpad` (the window then has a simulator panel and everything it records is marked *simulated*).
 
 ## Files
