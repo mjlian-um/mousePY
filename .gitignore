@@ -12,7 +12,8 @@ backups/
 recovery/
 breeding_*.json
 
-# What packaging/build.py makes (the downloads go to GitHub Releases, not into git)
+# What packaging/build.py makes: dist/ build/ release/ are scratch output (GitHub's own build publishes release/ as a draft Release).
+# The one exception, below, is installer/ (a copy of the newest Windows setup.exe that you want on GitHub with a normal commit).
 /dist/
 /build/
 /release/
@@ -20,6 +21,8 @@ breeding_*.json
 # Installers / editor / OS leftovers
 *.exe
 *.dmg
+# ...but keep the Windows installer that packaging/build.py copies to installer/ (must stay AFTER "*.exe": the last matching rule wins)
+!/installer/MouseHub-windows-*-setup.exe
 .DS_Store
 Thumbs.db
 .vscode/

@@ -4,11 +4,12 @@
     python packaging/build.py --test             ...and run the packaged app's own self-test on it (MOUSEHUB_TEST_MSJ=<your .msj> makes it the full one)
     python packaging/build.py --package          ...and make the download files in release/:
                                                     Windows: MouseHub-<ver>-windows-x64-setup.exe (needs Inno Setup 6) and a .zip
+                                                             (+ a copy of the setup.exe in installer/, which git does NOT ignore, unless CI is set)
                                                     Mac:     MouseHub-<ver>-macos-<arch>.dmg
     python packaging/build.py --console          a debugging build that keeps a text window (Windows), for when the app will not start
 
 A Mac app can only be built ON a Mac, and a Windows app only on Windows - that is why GitHub builds both (.github/workflows/build.yml).
-Needs:  pip install -r host/requirements-build.txt   (pywebview + PyInstaller).  Nothing it builds goes into git (dist/, build/, release/ are ignored).
+Needs:  pip install -r host/requirements-build.txt   (pywebview + PyInstaller).  dist/, build/ and release/ are git-ignored; only installer/ (the copy of the newest Windows setup.exe) is tracked.
 """
 from __future__ import annotations
 
@@ -24,6 +25,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 DIST, WORK, RELEASE = ROOT / "dist", ROOT / "build", ROOT / "release"
+INSTALLER_DIR = ROOT / "installer"      # the newest Windows setup.exe, kept where git tracks it (see package()); release/ stays ignored
 MAC, WIN = sys.platform == "darwin", sys.platform == "win32"
 VERSION = re.search(r'^VERSION\s*=\s*"([^"]+)"', (ROOT / "host" / "app.py").read_text(encoding="utf-8"), re.M).group(1)
 _m = platform.machine().lower()
@@ -92,6 +94,13 @@ def package(require_installer: bool):
             return
         subprocess.run([iscc, f"/DAppVersion={VERSION}", f"/DSourceDir={DIST / 'MouseHub'}", f"/DOutputDir={RELEASE}", f"/DOutputName={name}-setup", str(ROOT / "packaging" / "installer.iss")], check=True, cwd=ROOT)
         say(f"installer: {RELEASE / (name + '-setup.exe')}")
+        if not os.environ.get("CI"):
+            # On your own computer also keep the newest installer in installer/ under a fixed name: that folder is NOT git-ignored, so a normal
+            # commit + push puts it on GitHub. (GitHub's own build must not do this: it publishes release/ as a draft release, and this is only a copy.)
+            INSTALLER_DIR.mkdir(exist_ok=True)
+            kept = INSTALLER_DIR / f"MouseHub-windows-{ARCH}-setup.exe"
+            shutil.copy2(RELEASE / f"{name}-setup.exe", kept)
+            say(f"kept for git: {kept}  (version {VERSION})")
     elif MAC:
         name = f"MouseHub-{VERSION}-macos-{ARCH}"
         stage = WORK / "dmg"

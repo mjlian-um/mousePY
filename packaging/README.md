@@ -30,6 +30,11 @@ python packaging/build.py --test --package
 * `--test` starts the built app's hidden-window self-test. With `MOUSEHUB_TEST_MSJ=<path to your .msj>` it is the full 99-check test; without it, a short check that the page and Python bridge come up.
 * `--console` makes a build that keeps a text window, for when a build will not start.
 
+## The installer in the repository (`installer/`)
+Every local `python packaging/build.py --package` (Windows, Inno Setup installed) also copies the new setup.exe to **`installer/MouseHub-windows-x64-setup.exe`** (fixed name = always the newest; the version is shown in the installer and in *Settings → Apps*). That folder is deliberately **not** git-ignored (see `.gitignore`: `release/` and every other `*.exe` still are), so after a build you commit + push it like any file. GitHub's own build skips this copy (it runs with `CI` set, and publishes `release/` as a draft Release instead).
+* Cost: git keeps every committed version for ever, so each update adds about 12 MB to the repository's history (GitHub refuses single files over 100 MB, which is far away). If that grows uncomfortable, stop committing `installer/` and hand out the installer through Releases only (the next section).
+* The build contains only the program: no colony data, no settings, no user name (checked by scanning `dist/` for the data file types and for the author's name / paths).
+
 ## Making a release (what the lab downloads)
 1. Raise `VERSION` in `host/app.py`, commit, push.
 2. `git tag v0.4` then `git push origin v0.4`.
