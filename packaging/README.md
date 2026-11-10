@@ -27,7 +27,7 @@ python packaging/build.py --test --package
 ```
 * Windows: `dist\MouseHub\MouseHub.exe`, then in `release\`: `MouseHub-<ver>-windows-x64.zip`, and `...-setup.exe` if **Inno Setup 6** is installed (jrsoftware.org; the 6.x line, not 7). It installs for your user only with `innosetup-6.7.4.exe /VERYSILENT /CURRENTUSER`, and `build.py` finds it under `%LOCALAPPDATA%\Programs\Inno Setup 6`.
 * Mac: `dist/MouseHub.app`, then `release/MouseHub-<ver>-macos-<arch>.dmg`. (A Mac app can only be built on a Mac.)
-* `--test` starts the built app's hidden-window self-test. With `MOUSEHUB_TEST_MSJ=<path to your .msj>` it is the full 93-check test; without it, a short check that the page and Python bridge come up.
+* `--test` starts the built app's hidden-window self-test. With `MOUSEHUB_TEST_MSJ=<path to your .msj>` it is the full 99-check test; without it, a short check that the page and Python bridge come up.
 * `--console` makes a build that keeps a text window, for when a build will not start.
 
 ## Making a release (what the lab downloads)
@@ -37,8 +37,8 @@ python packaging/build.py --test --package
 4. You can also run it without a tag: *Actions → Build apps → Run workflow*; the files are then under *Artifacts* of that run.
 
 ## What is and is not verified
-* Verified on Windows: the PyInstaller build, the whole 93-check self-test inside the built app (windowed and console builds), starting it from a fresh folder with no Python on the PATH, and the `.zip`.
-* Verified on Windows (Inno Setup 6.7.4): `installer.iss` compiles (`MouseHub-<ver>-windows-x64-setup.exe`, 11.8 MB); a **silent per-user install** (no administrator rights) puts the app in `%LOCALAPPDATA%\Programs\MouseHub` with a Start-menu shortcut and an *Apps & features* entry; the installed app opens its window; **installing again over it (an update)** works; the full 93-check self-test passes from the installed copy; the **uninstaller** removes the folder, the shortcut and the entry. The files the installer writes carry no "from the internet" mark.
+* Verified on Windows: the PyInstaller build, the whole self-test (93 checks when this was run; 99 now) inside the built app (windowed and console builds), starting it from a fresh folder with no Python on the PATH, and the `.zip`.
+* Verified on Windows (Inno Setup 6.7.4): `installer.iss` compiles (`MouseHub-<ver>-windows-x64-setup.exe`, 11.8 MB); a **silent per-user install** (no administrator rights) puts the app in `%LOCALAPPDATA%\Programs\MouseHub` with a Start-menu shortcut and an *Apps & features* entry; the installed app opens its window; **installing again over it (an update)** works; the full self-test (93 checks at the time; 99 now) passes from the installed copy; the **uninstaller** removes the folder, the shortcut and the entry. The files the installer writes carry no "from the internet" mark.
 * **Not run yet:** clicking through the wizard pages by hand (the test used the installer's silent mode), the setup.exe when *it* has been downloaded (Windows then shows its SmartScreen prompt first, which cannot be answered in an unattended test), the Mac build and `.dmg`, and the GitHub workflow itself (it installs Inno Setup 6.7.1 with Chocolatey, pinned to the 6.x line). Expect to fix small things on the first run of each; send the log.
 
 ## Warnings your users will see (no code signing yet)

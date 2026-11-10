@@ -2,7 +2,7 @@
 <html lang="en"><head><meta charset="utf-8"><title>MouseHub tests</title>
 <style>body{font:14px/1.5 system-ui,sans-serif;margin:20px}.pass{color:#16a34a}.fail{color:#dc2626;font-weight:700}</style></head>
 <body><h1>MouseHub tests</h1><p>Serve the parent folder over http (e.g. <code>python -m http.server</code>) so this page can fetch <code>../2026-11.msj</code>.</p><pre id="out"></pre>
-<script src="src/dates.js"></script><script src="src/breeding.js"></script><script src="src/msj.js"></script><script src="src/dom.js"></script><script src="src/ops.js"></script><script src="src/tracker.js"></script><script src="src/ics.js"></script><script src="src/pick.js"></script><script src="src/scale.js"></script><script src="src/mouseinfo.js"></script><script src="src/rack.js"></script>
+<script src="src/dates.js"></script><script src="src/breeding.js"></script><script src="src/msj.js"></script><script src="src/dom.js"></script><script src="src/ops.js"></script><script src="src/tracker.js"></script><script src="src/ics.js"></script><script src="src/pick.js"></script><script src="src/scale.js"></script><script src="src/mouseinfo.js"></script><script src="src/labels.js"></script><script src="src/rack.js"></script>
 <script>
 const out = document.getElementById("out"); let pass = 0, fail = 0;
 function eq(name, got, want) {
@@ -33,13 +33,13 @@ fetch("../2026-11.msj").then(r => r.text()).then(async text => {
   const col = MH.msj.parseMsj(text, "2026-11.msj");
   const st = MH.msj.colonyStats(col);
   eq("strains", st.strains, 14);
-  /* the numbers below are a snapshot of the 2026-11-09 file (they were checked against the independent pass when first written; refresh them when the data file is replaced) */
-  eq("cages", st.cages, 131);
+  /* the numbers below are a snapshot of the 2026-11-10 file (they were checked against the independent pass when first written; refresh them when the data file is replaced) */
+  eq("cages", st.cages, 132);
   eq("mice in cages", st.mice, 341);
   eq("litters in cages", st.litters, 17);
   eq("archived (sacrificed) mice", st.archive, 2023);
   const byType = {}; col.cages.forEach(c => byType[c.type] = (byType[c.type] || 0) + 1);
-  eq("cage types B/F/M/SM", byType, { breeding: 43, female: 47, male: 34, stud: 7 });
+  eq("cage types B/F/M/SM", byType, { breeding: 44, female: 47, male: 34, stud: 7 });
   const sex = { F: 0, M: 0, U: 0 }; col.cages.forEach(c => c.mice.forEach(m => sex[m.sex]++));
   eq("sex counts in cages", sex, { F: 187, M: 154, U: 0 });
   let dams = 0, males = 0;
@@ -178,17 +178,17 @@ fetch("../2026-11.msj").then(r => r.text()).then(async text => {
     out.insertAdjacentHTML("beforeend", `\n(info) with your MouseJ thresholds this file has ${nOver} overcrowded cage(s) and ${nFight} potential male-fight cage(s)\n`);
   }
   /* ---------------- breeding tab: tracker records, parity numbers, ICS, carry-over ---------------- */
-  const T = MH.tracker, I = MH.ics, trk = await fetch("../breeding_2026-11-09_11-44.json").then(r => r.json());
+  const T = MH.tracker, I = MH.ics, trk = await fetch("../breeding_2026-11-10_10-18.json").then(r => r.json());
   const fromMsj = () => { O.history.reset(); return structuredClone(col); };
   eq("loose dates: 6/21 -> year filled in; 6/21/27 -> 2027; junk -> null; empty -> empty", [D.parseLoose("6/21", "2026"), D.parseLoose("6/21/27", "2026"), D.parseLoose("13/40", "2026"), D.parseLoose("", "2026")], ["2026-06-21", "2027-06-21", null, ""]);
   { // import your real breeding-tracker file
     const c = fromMsj(); eq("fresh colony: no breeding records of yours yet", T.meaningfulCount(c), 0);
     const r = T.importTrackerJson(c, trk);
-    eq("tracker import: 49 moms, all 49 matched a dam in the cages, none missing", [r.moms, r.matched, r.gone], [49, 49, 0]);
+    eq("tracker import: 49 moms, all 49 matched a dam in the cages (1 of them had been moved to another cage), none missing", [r.moms, r.matched, r.gone, r.moved], [49, 49, 0, 1]);
     eq("tracker import: strain notes + purposes carried over", [c.breeding.strains["Col2a1 x mTmG"].purpose, (c.breeding.strains["Col2a1 x mTmG"].notes || "").includes("#988")], ["cross", true]);
-    const keys = new Set(trk.strains.flatMap(s => s.cages.flatMap(cg => cg.moms.map(m => cg.cageId + "|" + m.earTag)))), all = T.roster(c, { showHidden: true }), mine = all.filter(e => keys.has(e.cageId + "|" + e.tag));
-    /* the 11-06 data gave exactly the old tracker's numbers (102 events, 1 gone card, 11 timed); for the 11-09 data these are regression numbers of this code */
-    eq("REGRESSION (11-09 data): 95 calendar events for your tracked cages", T.collectEvents(mine).length, 95);
+    const tags = new Set(trk.strains.flatMap(s => s.cages.flatMap(cg => cg.moms.map(m => m.earTag)))), all = T.roster(c, { showHidden: true }), mine = all.filter(e => tags.has(e.tag));   // by ear tag: a mom moved to another cage (#1338 → 303) is still one of yours
+    /* the 11-06 data gave exactly the old tracker's numbers (102 events, 1 gone card, 11 timed); for the 11-09 / 11-10 data these are regression numbers of this code (11-10: 36 timed-stage + 13 E12.5 + 13 target + 21 wean + 2 + 0 for the mom who moved to cage 303 = 85) */
+    eq("REGRESSION (11-10 data): 85 calendar events for your tracked cages", T.collectEvents(mine).length, 85);
     eq("REGRESSION: no 'gone' card (every record has its dam)", all.filter(e => e.gone).length, 0);
     eq("REGRESSION: 10 timed cages", mine.filter(e => e.rec.timed).length, 10);
     eq("PARITY: plug 10/22 mom shows E12.5 11/3 + DOB 11/10", T.plainStatus(mine.find(e => e.cageId === "B2_10034-22698" && e.tag === "1234").rec), "plug 10/22 → E12.5 11/3, target DOB 11/10");
@@ -272,6 +272,22 @@ fetch("../2026-11.msj").then(r => r.text()).then(async text => {
     T.importTrackerJson(c, mk(""));
     eq("a tracker file without that memory behaves as before (filled in from the cage)", pups(), lit.dob);
   }
+  { // a mom who was MOVED to another cage after the tracker was saved gets her record back (same ear tag + same mouseline, only when unambiguous)
+    const c = fromMsj(), e = T.roster(c).find(x => x.cageId === "B_10035-00666" && x.tag === "1174"), strain = e.strain, CG = "B_10035-00666";
+    const cage = (id, ...moms) => ({ cageId: id, cageShort: "x", moms: moms.map(([earTag, notes]) => ({ earTag, genotype: "", dob: "", notes })) });
+    const run = (name, ...cages) => T.importTrackerJson(c, { weekOf: "", strains: [{ name, cages }] });
+    const notes = () => T.roster(c).find(x => x.cageId === CG && x.tag === "1174").rec.notes;
+    let r = run(strain, cage("B_OLD-99999", ["1174", "moved"]));
+    eq("moved mom: her tracker record (listed under a cage she is no longer in) is linked to her in her new cage", [r.moms, r.matched, r.gone, r.moved, notes()], [1, 1, 0, 1, "moved"]);
+    r = run(strain, cage(CG, ["1174", "mine"]), cage("B_OLD-99999", ["1174", "duplicate"]));
+    eq("a record that matches by cage + tag keeps her; a second record with the same tag cannot take her over", [r.matched, r.gone, r.moved, notes()], [1, 1, 0, "mine"]);
+    r = run(strain, cage("B_OLD-1", ["1174", "a"]), cage("B_OLD-2", ["1174", "b"]));
+    eq("two records for the same tag in cages that no longer exist: ambiguous, so neither is linked (both stay 'gone')", [r.matched, r.gone, r.moved], [0, 2, 0]);
+    r = run("some other mouseline", cage("B_OLD-1", ["1174", "x"]));
+    eq("same tag in a different mouseline is not the same mouse", [r.matched, r.gone, r.moved], [0, 1, 0]);
+    r = run(strain, cage("B_OLD-1", ["no-such-tag", "x"]), cage("B_OLD-2", ["", "y"]));
+    eq("a tag that no dam has (or an empty tag) is never linked", [r.matched, r.gone, r.moved], [0, 2, 0]);
+  }
   { // calendar file
     const c = fromMsj(); T.importTrackerJson(c, trk);
     const e = T.roster(c).find(x => x.cageId === "B2_10034-22698" && x.tag === "1234"), evs = I.eventsForEntry(e, null);
@@ -285,6 +301,20 @@ fetch("../2026-11.msj").then(r => r.text()).then(async text => {
     eq("timed cage 05 (2 pregnant matings) exports 8 stage events with plug date in each UID", [tev.length, tev.every(x => /-\d{4}-\d{2}-\d{2}-E\d+\.\d@breeding/.test(x))], [8, true]);
   }
 
+  { // ---- Export ET: ear tags + genotypes as sticker text
+    const L = MH.labels, mk = (tag, genotype) => ({ tag, genotype });
+    const cage = { id: "F2_F_10035-00662", short: "662", mice: [mk("1324", "mTmG (Tg/+)"), mk("1322", "Col2a1cre (Tg/+) - mTmG (Tg/+)"), mk("1321", "Col2a1cre (Tg/+) - mTmG (Tg/+)"), mk("1323", "Col2a1cre (Tg/+) - mTmG (Tg/Tg)")] };
+    const want = "F2_F_10035-00662\n#1321\t Col2a1cre (Tg/+) - mTmG (Tg/+)\n#1322\t Col2a1cre (Tg/+) - mTmG (Tg/+)\n#1323\t Col2a1cre (Tg/+) - mTmG (Tg/Tg)\n#1324\t mTmG (Tg/+)";
+    eq("Export ET: exactly the layout you showed (cage number, then '#tag', TAB, space, genotype; sorted by tag)", L.format([cage]).text, want);
+    const odd = { id: "B_10035-00001", mice: [mk("100", "a"), mk("99", "b"), mk("", "pup"), mk("  ", ""), mk("7", ""), mk("12", "  x (Tg/+)  ")] };
+    const r = L.format([odd, cage]);
+    eq("Export ET: tags sort as numbers (7, 12, 99, 100), a mouse without a genotype is just '#tag', pups without an ear tag are left out and counted",
+       [r.text.split("\n\n")[0], r.mice, r.untagged, r.cages], ["B_10035-00001\n#7\n#12\t x (Tg/+)\n#99\t b\n#100\t a", 8, 2, 2]);
+    eq("Export ET: several cages are separated by one blank line; nothing at all gives an empty text", [r.text.split("\n\n").length, L.format([]).text], [2, ""]);
+    const f = L.format(col.cages), lines = f.text.split("\n").filter(Boolean), tagged = col.cages.reduce((n, c) => n + c.mice.filter(m => (m.tag || "").trim()).length, 0);
+    eq("Export ET on your whole file: one header per cage, one line per tagged mouse, every line well-formed",
+       [lines.filter(l => !l.startsWith("#")).length, lines.filter(l => l.startsWith("#")).length, f.mice, lines.every(l => !l.startsWith("#") || /^#\S+(\t \S.*)?$/.test(l))], [col.cages.length, tagged, tagged, true]);
+  }
   { // ---- mouse picker (mouseline -> ear tag) + family tree
     const P = MH.pick, c = fresh();
     const sires = P.candidates(c, { sex: "M" }), dams = P.candidates(c, { sex: "F" });

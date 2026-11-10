@@ -55,7 +55,7 @@ def app_dir() -> Path:
 
 # scale_*: the trackpad scale. hold_s = how long the reading must stay within tol_g before it is recorded by itself; factor multiplies the
 # trackpad's grams (1.0 = trust it; set it after checking a known weight on a real scale).
-CONFIG_DEFAULTS = {"user_name": "", "smb_url": "", "last_file": "", "last_dir": "", "backup_keep": BACKUP_KEEP, "theme": "light",
+CONFIG_DEFAULTS = {"user_name": "", "smb_url": "", "last_file": "", "last_dir": "", "backup_keep": BACKUP_KEEP, "theme": "light", "show_upcoming": True,
                    "scale_hold_s": 3.0, "scale_tol_g": 2.0, "scale_factor": 1.0}
 
 

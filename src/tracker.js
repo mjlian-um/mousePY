@@ -279,7 +279,8 @@
   const isTrackerJson = o => !!o && o.format !== "mousehub" && Array.isArray(o.strains) && o.strains.every(s => Array.isArray(s.cages));
   function importTrackerJson(colony, obj) {
     const br = { weekOf: obj.weekOf || "", strains: {}, cages: {}, dams: {} }, infos = damInfos(colony);
-    let moms = 0, matched = 0;
+    let moms = 0, matched = 0, moved = 0;
+    const used = new Set(), pending = [];
     for (const s of obj.strains) {
       br.strains[s.name] = { purpose: s.purpose || "", notes: s.notes || "", collapsed: !!s.collapsed };
       for (const c of s.cages) {
@@ -290,13 +291,19 @@
           const rec = ensureRec(structuredClone(rest));
           if (msjPupsDob) rec.src.pups = msjPupsDob;   // the litter the old tracker had already seen: pups you cleared there stay cleared here (only a NEW litter fills them again)
           const hit = infos.find(i => i.cage.id === c.cageId && i.dam.tag === (earTag || ""));
-          const key = hit ? hit.key : `orph:${c.cageId}|${earTag || ""}`; if (hit) matched++;
           rec.snap = { strain: s.name, cageId: c.cageId, cageShort: c.cageShort || MH.msj.shortCage(c.cageId), tag: earTag || "", genotype: genotype || "", dob: dob || "" };
-          br.dams[key] = rec;
+          if (hit) { br.dams[hit.key] = rec; used.add(hit.key); matched++; } else pending.push(rec);
         }
       }
     }
-    colony.breeding = br; return { moms, matched, gone: moms - matched };
+    /* second chance for a mom whose cage + tag found nothing: she was MOVED to another cage after the tracker was saved (e.g. a plugged female separated
+       into a new cage). Same ear tag + same mouseline, only when that is unambiguous and no other record already owns the dam. Otherwise she stays a 'gone' card. */
+    for (const rec of pending) {
+      const tag = rec.snap.tag, cand = tag ? infos.filter(i => i.dam.tag === tag && i.cage.strain === rec.snap.strain && !used.has(i.key)) : [];
+      if (cand.length === 1 && !pending.some(o => o !== rec && o.snap.tag === tag && o.snap.strain === rec.snap.strain)) { used.add(cand[0].key); br.dams[cand[0].key] = rec; matched++; moved++; }
+      else br.dams[`orph:${rec.snap.cageId}|${tag}`] = rec;
+    }
+    colony.breeding = br; return { moms, matched, gone: moms - matched, moved };
   }
 
   MH.tracker = { SECTIONS, STAGES, stageOn, setStage, TYPE_LABEL, TYPE_SHORT, TYPE_CLS, ES_CLS, cmpET, ensureBreeding, ensureRec, compute, pupCounts, pupsMismatch, pupsToCage, timedStages, damInfos, recordFor, roster, strainNames, cageMale,

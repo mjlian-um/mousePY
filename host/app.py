@@ -361,6 +361,9 @@ def main():
     import webview
     if args.selftest:  # never touch the real per-machine settings / recovery copies
         os.environ["MOUSEHUB_HOME"] = tempfile.mkdtemp(prefix="mousehub_selftest_home_")
+        # the test window is hidden: Chromium throttles timers of hidden pages (budget-based, so a busy page or a busy computer makes every
+        # setTimeout wait for seconds) and the test flows, which sleep between clicks, then run into their time limits ("JS flow did not finish").
+        os.environ.setdefault("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", "--disable-background-timer-throttling --disable-renderer-backgrounding --disable-backgrounding-occluded-windows --disable-features=IntensiveWakeUpThrottling")
     api = Api(fake_trackpad=args.fake_trackpad or args.selftest)   # the self-test always drives a simulated trackpad
     if args.selftest:
         import selftest

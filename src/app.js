@@ -10,7 +10,16 @@
     { key: "male", code: "M", label: "Male" }, { key: "other", code: "?", label: "Other" },
   ];
   const TYPE_ORDER = Object.fromEntries(TYPES.map((t, i) => [t.key, i]));
-  const S = { colony: null, fileName: "", path: null, readOnly: false, holder: null, lockLost: false, tab: "cages", q: "", types: new Set(), strain: null, open: new Set(), shut: new Set(), sel: new Set(), asel: new Set(), alimit: 200, dirty: false };
+  const S = { colony: null, fileName: "", path: null, readOnly: false, holder: null, lockLost: false, tab: "cages", q: "", types: new Set(), strain: null, open: new Set(), shut: new Set(), sel: new Set(), asel: new Set(), alimit: 200, dirty: false, upcoming: true };
+  /* the Cages page's "Next 21 days" panel can be switched off; remembered per computer (settings file in the desktop app, localStorage in a browser) */
+  const UP_KEY = "mousehub.upcoming";
+  try { if (localStorage.getItem(UP_KEY) === "0") S.upcoming = false; } catch (e) { /* storage may be unavailable */ }
+  function setUpcoming(on, persist = true) {
+    S.upcoming = !!on;
+    try { localStorage.setItem(UP_KEY, S.upcoming ? "1" : "0"); } catch (e) { /* ignore */ }
+    if (persist && MH.files && MH.files.setConfig) MH.files.setConfig({ show_upcoming: S.upcoming });
+    renderAll();
+  }
   const sexSym = s => (s === "F" ? "♀" : s === "M" ? "♂" : "?");
 
   /* ---------- after every change ---------- */
@@ -87,7 +96,7 @@
 
   /* ---------- rendering: header ---------- */
   function renderHeader() {
-    document.body.dataset.tab = S.tab;
+    document.body.dataset.tab = S.tab; document.body.classList.toggle("hide-upcoming", !S.upcoming);
     document.querySelectorAll(".tabs button").forEach(b => b.classList.toggle("on", b.dataset.tab === S.tab));
     $("#btnSave").textContent = S.dirty ? "Save .json •" : "Save .json";
     $("#btnSave").disabled = !hasColony() || S.readOnly; $("#btnCsv").disabled = !hasColony(); $("#btnSaveAs").disabled = !hasColony();
@@ -148,6 +157,7 @@
       h("button", { class: "mini", onclick: () => F.newMouse(S, c.id, after) }, "+ Mouse"),
       h("button", { class: "mini", onclick: () => F.newPups(S, c.id, after) }, "+ Pups"),
       c.mice.length && MH.scale.possible() ? h("button", { class: "mini", title: "weigh the mice of this cage on the Mac trackpad; every weight is recorded with date and time", onclick: () => F.weighMice(S, c.id, null, after) }, "⚖ Weigh") : null,
+      c.mice.length ? h("button", { class: "mini et-btn", title: "ear tags + genotypes of this cage as text for the sticker printer (opens a window to copy)", onclick: () => MH.labels.show([c]) }, "📋 Export ET") : null,
       c.mice.some(m => m.isNewlyWeaned) ? h("button", { class: "mini", onclick: () => { O.finishPostweanling(col, c.id); after(`Cage ${c.short}: post-weanling done`); } }, "Done post-weanling") : null,
       locOf(c) ? h("button", { class: "mini", title: "show this cage on the Rack page", onclick: () => MH.rack.show(c.id) }, "📍 " + locOf(c).text)
         : rackLay().at.size ? h("span", { class: "muted small", title: "open the Rack page to give it a place" }, "not in a rack") : null,
@@ -201,7 +211,10 @@
 
   function renderCages(main) {
     const col = S.colony, vis = col.cages.filter(c => passes(c));
+    const od = S.upcoming ? 0 : MH.tracker.upcoming(col, 21).overdue.length;   // panel switched off: still say if a wean is overdue
     main.append(h("div", { class: "bar top" }, h("button", { class: "mini", onclick: () => F.newCage(S, S.strain, after) }, "+ New cage"), h("button", { class: "mini", onclick: () => F.newStrain(S, after) }, "+ New mouseline"),
+      vis.length ? h("button", { class: "mini et-shown", title: "ear tags + genotypes of the cages listed below (use the search / filters to choose which) as text for the sticker printer", onclick: () => MH.labels.show(vis) }, `📋 Export ET · ${vis.length} cage${vis.length === 1 ? "" : "s"}`) : null,
+      h("button", { class: "mini toggle" + (S.upcoming ? " on" : ""), id: "btnUp", title: S.upcoming ? "Hide the “Next 21 days” panel on the right" : "Show the “Next 21 days” panel on the right", onclick: () => setUpcoming(!S.upcoming) }, "📅 Next 21 days" + (od ? ` · ⚠ ${od} overdue` : "")),
       h("span", { class: "muted small" }, "Click a cage to open it · tick mice to Edit / Mate / Sac / Move / Delete")));
     if (!vis.length) { main.append(h("div", { class: "empty" }, "No cages match the current filters.")); return; }
     const groups = new Map(); vis.forEach(c => { if (!groups.has(c.strain)) groups.set(c.strain, []); groups.get(c.strain).push(c); });
@@ -276,7 +289,7 @@
     const mk = it => h("div", { class: "up-item", onclick: () => goToCage(it.cageId) },
       h("span", { class: "k " + it.kind }, it.label), h("span", { class: "c" }, it.short), h("span", { class: "t" }, `${it.text} · ${it.strain}`));
     if (up.overdue.length) r.append(h("div", { class: "overdue-box" }, h("b", null, `⚠ ${up.overdue.length} overdue wean${up.overdue.length > 1 ? "s" : ""}`), up.overdue.map(mk)));
-    r.append(h("h2", { class: "sec" }, "Next 21 days"));
+    r.append(h("div", { class: "up-hd" }, h("h2", { class: "sec" }, "Next 21 days"), h("button", { class: "mini", id: "btnUpHide", title: "Hide this panel (the 📅 button above the cages brings it back)", onclick: () => setUpcoming(false) }, "Hide ✕")));
     if (!up.items.length) r.append(h("div", { class: "muted small" }, "Nothing scheduled."));
     const byDay = new Map(); up.items.forEach(it => { if (!byDay.has(it.date)) byDay.set(it.date, []); byDay.get(it.date).push(it); });
     byDay.forEach((items, date) => r.append(h("div", { class: "up-day" + (date === today ? " today" : "") }, D.fmtWDMD(date) + (date === today ? " · today" : "")), ...items.map(mk)));
@@ -392,7 +405,7 @@
   ["dragleave", "drop"].forEach(ev => window.addEventListener(ev, e => { e.preventDefault(); document.body.classList.remove("drop-on"); }));
   window.addEventListener("drop", e => { const f = e.dataTransfer.files[0]; if (f) openFile(f, { fromDrop: true }); });
 
-  MH.app = { S, renderAll, openFile, openText, after, undo, redo, loadColony, markDirty, rerenderBreeding, goToCage, setStatus, passes, TYPES, COLOR_OF, compText };
+  MH.app = { S, setUpcoming, renderAll, openFile, openText, after, undo, redo, loadColony, markDirty, rerenderBreeding, goToCage, setStatus, passes, TYPES, COLOR_OF, compText };
   renderAll();
   MH.files.init();   // desktop app only: activates native Open/Save/lock when the Python bridge is present
 })(window.MH = window.MH || {});

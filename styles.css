@@ -124,6 +124,14 @@ button.danger-btn{background:var(--red);color:#fff;border-color:var(--red)}
 .tbl tr.sel td{background:var(--hover)}
 .tbl.arch td{white-space:nowrap;max-width:260px;overflow:hidden;text-overflow:ellipsis}
 body[data-tab=archive] .layout{grid-template-columns:220px minmax(0,1fr) 340px}
+/* Cages tab: the "Next 21 days" panel can be switched off (button in the bar above the cages); the cages then use the whole width */
+body.hide-upcoming[data-tab=cages] .layout{grid-template-columns:220px minmax(0,1fr)}
+body.hide-upcoming[data-tab=cages] .right{display:none}
+button.mini.toggle.on{background:var(--accent);border-color:var(--accent);color:#fff}
+.up-hd{display:flex;align-items:center;gap:6px;margin-bottom:6px} .up-hd h2.sec{margin:0;flex:1}
+/* Export ET window: plain text exactly as it will be pasted into the sticker program */
+.et-text{width:100%;box-sizing:border-box;font:13px/1.55 ui-monospace,Consolas,Menlo,monospace;white-space:pre;tab-size:8;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:8px 10px;resize:vertical}
+.et-note{margin:0 0 6px}
 .tbl.arch tbody tr{cursor:pointer} .tbl.arch tr.viewing td{background:var(--chip)}
 .lnk{border:0;background:transparent;color:var(--accent);padding:0;cursor:pointer;font:inherit;font-weight:600;text-decoration:underline}
 .lnk:hover{background:transparent;filter:brightness(1.15)}

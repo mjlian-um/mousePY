@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -15,6 +16,13 @@ import storage
 EXIT_CODE = 1
 HERE = Path(__file__).resolve().parent
 MSJ = Path(os.environ.get("MOUSEHUB_TEST_MSJ") or HERE.parent.parent / "2026-11.msj")   # your real file (read only); the test saves its own copies in a temp folder
+
+
+def msj_cage_count() -> int:
+    """How many cages the file really holds, counted straight from its XML (one <Cage ...> element each), independent of MouseHub's own reader.
+    Used instead of a hard-coded number so the test does not break every time the data file is replaced."""
+    import re
+    return len(re.findall(r"<Cage ", MSJ.read_text(encoding="utf-8-sig", errors="replace")))
 
 
 class FakeGui:
@@ -83,7 +91,7 @@ def run(window, api):
             document.getElementById('btnOpen').click();
             for (let i = 0; i < 60 && !(MH.app.S.colony && MH.app.S.colony.cages.length); i++) await new Promise(r => setTimeout(r, 200));
             R.cages = MH.app.S.colony ? MH.app.S.colony.cages.length : 0; R.overlay = !!document.querySelector('.overlay');""")
-        check("the Open button shows the native dialog (valid file filter) and loads the chosen file", r["cages"] == 131 and not r["overlay"] and fake.calls and fake.calls[0]["kind"] == "open"
+        check("the Open button shows the native dialog (valid file filter) and loads the chosen file", r["cages"] == msj_cage_count() and not r["overlay"] and fake.calls and fake.calls[0]["kind"] == "open"
               and fake.calls[0]["file_types"] == tuple(g["TYPES"]), (r, fake.calls))
         r = run_js(window, "const x = await window.pywebview.api.pick_open(); R.ok = x.ok; R.path = x.path;")
         check("cancelling the Open dialog is not an error", r["ok"] is True and r["path"] is None, r)
@@ -113,7 +121,7 @@ def run(window, api):
             for (let i = 0; i < 40 && !MH.app.S.path; i++) await new Promise(r => setTimeout(r, 150));
             await new Promise(r => setTimeout(r, 300));
             R.path = MH.app.S.path; R.dirty2 = MH.app.S.dirty; R.banner = document.getElementById('banner').innerText; R.overlay = !!document.querySelector('.overlay');""")
-        check("real .msj opens in the native window (131 cages = the 2026-11-09 file; update when the data file is replaced) and has no save path yet", (r["cages"], r["pathAfterMsj"], r["dirty0"]) == (131, None, False), r)
+        check("real .msj opens in the native window (as many cages as the file holds, counted from its XML) and has no save path yet", (r["cages"], r["pathAfterMsj"], r["dirty0"]) == (msj_cage_count(), None, False), r)
         check("the banner warned 'Not saved yet' before, and is gone after Save", "Not saved yet" in r["bannerBefore"] and "Not saved yet" not in r["banner"] and not r["overlay"], r)
         check("Save on an imported .msj asks where, writes the file, takes the lock", f1.exists() and Path(str(f1) + ".lock").exists() and r["path"] == str(f1) and r["dirty2"] is False, r)
         saved = json.loads(f1.read_text(encoding="utf-8"))
@@ -405,7 +413,48 @@ def run(window, api):
         check("Ctrl+Z puts the cage's litter back; the record keeps what you typed, so the warning returns", r["undone"]["dob"] == r["was"]["dob"] and r["undone"]["count"] == r["was"]["count"] and r["undone"]["btns"] == ["use cage data", "Update cage"] and r["undone"]["recDob"] == r["newDob"], r)
         check("removed the Pups section (record empty): the corner ⚠ pups stays; clicking it reopens the section with ‘use cage data’ and ‘remove litter from cage’", r["closedSection"] == {"warn": False, "badge": True} and r["reopened"] == {"btns": ["use cage data", "remove litter from cage"], "section": True}, r)
         check("‘remove litter from cage’ asks (red button, says Ctrl+Z undoes it); confirming deletes only that litter, the record stays empty, and undo brings it back", r["rmDlg"]["title"] == "Remove litter from cage" and r["rmDlg"]["danger"] and "Ctrl+Z" in r["rmDlg"]["text"] and r["removed"]["n"] == r["n0"] - 1 and r["removed"]["recDob"] == "" and not r["removed"]["badge"] and not r["removed"]["warn"] and r["removed"]["dirty"] is True and "Deleted the litter" in r["removed"]["status"] and r["restored"] == {"n": r["n0"], "dob": r["was"]["dob"], "count": r["was"]["count"], "badge": True}, r)
-        # --- I: the Rack tab (4th page): size in ⚙ Settings and in the tab, auto-place, move / swap, take out, undo, double-click, saved in the file
+        # --- N: the page order (Rack, Cages, Breeding, Archive); the Cages page's "Next 21 days" panel on / off (remembered per computer); the Export ET window for the sticker printer
+        r = run_js(window, """
+            const S = MH.app.S, sleep = ms => new Promise(r => setTimeout(r, ms)), shown = () => getComputedStyle(document.getElementById('right')).display !== 'none', ncols = () => getComputedStyle(document.querySelector('.layout')).gridTemplateColumns.split(' ').length;
+            const tab = t => { document.querySelector('.tabs button[data-tab=' + t + ']').click(); return sleep(400); };
+            R.tabs = [...document.querySelectorAll('.tabs button')].map(b => b.dataset.tab);
+            await tab('cages');
+            R.on = { shown: shown(), cols: ncols(), panel: !!document.querySelector('#right .up-hd'), btn: document.getElementById('btnUp').classList.contains('on') };
+            document.getElementById('btnUp').click(); await sleep(500);
+            R.off = { shown: shown(), cols: ncols(), btn: document.getElementById('btnUp').classList.contains('on'), s: S.upcoming };
+            await tab('breeding'); R.breeding = shown(); await tab('archive'); R.archive = shown(); await tab('cages'); R.stillOff = !shown();
+            R.cfgOff = (await window.pywebview.api.info()).config.show_upcoming;
+            document.getElementById('btnUp').click(); await sleep(500); R.backOn = { shown: shown(), cols: ncols() };
+            document.getElementById('btnUpHide').click(); await sleep(500); R.hid = !shown();
+            document.getElementById('btnUp').click(); await sleep(500); R.cfgOn = (await window.pywebview.api.info()).config.show_upcoming; R.final = shown();
+            const c = S.colony.cages.find(x => x.mice.filter(m => m.tag).length >= 3 && x.mice.every(m => !m.tag || /^\\d+$/.test(m.tag.trim())));   // all-numeric ear tags: the order to expect is plain numeric
+            R.cage = { id: c.id, mice: c.mice.map(m => ({ tag: m.tag, genotype: m.genotype })) };
+            MH.app.goToCage(c.id); await sleep(400);
+            document.querySelector(`[data-cage="${CSS.escape(c.id)}"] .et-btn`).click(); await sleep(300);
+            const ov = document.querySelector('.overlay'), ta = ov.querySelector('textarea');
+            R.title = ov.querySelector('h3').textContent; R.text = ta.value; R.ro = ta.readOnly; R.btns = [...ov.querySelectorAll('button')].map(b => b.textContent);
+            const copy = [...ov.querySelectorAll('button')].find(b => b.textContent === 'Copy'); copy.click(); await sleep(400); R.copied = copy.textContent;""", timeout=90)
+        check("page order is Rack, Cages, Breeding, Archive (Cages is still the page that opens first)", r["tabs"] == ["rack", "cages", "breeding", "archive"], r["tabs"])
+        check("Cages page: the ‘Next 21 days’ panel is on by default and the 📅 button switches it off (cages use the full width) and on again; its own Hide ✕ does the same; other pages keep their right-hand panel",
+              r["on"] == {"shown": True, "cols": 3, "panel": True, "btn": True} and r["off"] == {"shown": False, "cols": 2, "btn": False, "s": False} and r["breeding"] and r["archive"] and r["stillOff"] and r["backOn"] == {"shown": True, "cols": 3} and r["hid"] and r["final"], r)
+        check("the choice is stored in this computer's settings file (off -> false, on -> true)", r["cfgOff"] is False and r["cfgOn"] is True and api._cfg.data["show_upcoming"] is True, (r["cfgOff"], r["cfgOn"], api._cfg.data.get("show_upcoming")))
+        mice = sorted([m for m in r["cage"]["mice"] if (m["tag"] or "").strip()], key=lambda m: [int(t) if t.isdigit() else t for t in re.split(r"(\d+)", m["tag"].strip())])
+        want = "\n".join([r["cage"]["id"]] + [(f"#{m['tag'].strip()}\t {m['genotype'].strip()}").rstrip() for m in mice])
+        check("Export ET on an opened cage: a window with the cage number, then one '#tag<TAB> genotype' line per mouse, as read-only text with Copy / Save .txt / Close",
+              r["text"] == want and r["ro"] and r["title"].startswith("Export ear tags") and r["btns"] == ["Close", "Save .txt…", "Copy"] and r["copied"] == "Copied ✓", (r["text"], want, r["btns"], r["copied"]))
+        et_file = tmp / "et.txt"; api._test["save"] = [str(et_file)]
+        r2 = run_js(window, """
+            [...document.querySelectorAll('.overlay button')].find(b => b.textContent.startsWith('Save .txt')).click(); await new Promise(r => setTimeout(r, 900));
+            R.name = (document.getElementById('status').textContent || ''); document.querySelectorAll('.overlay').forEach(o => o.remove()); R.x = 1;""")
+        check("‘Save .txt…’ writes the same text (Windows line ends) through the native Save dialog", et_file.exists() and et_file.read_bytes().decode("utf-8") == want.replace("\n", "\r\n") + "\r\n", et_file.exists() and et_file.read_bytes()[:80])
+        r3 = run_js(window, """
+            const S = MH.app.S, sleep = ms => new Promise(r => setTimeout(r, ms)), q = document.getElementById('q');
+            q.value = %s; q.dispatchEvent(new Event('input')); await sleep(400);
+            const b = document.querySelector('#main .et-shown'); R.label = b.textContent; b.click(); await sleep(300);
+            const ov = document.querySelector('.overlay'); R.text = ov.querySelector('textarea').value; R.title = ov.querySelector('h3').textContent; ov.remove();
+            q.value = ''; q.dispatchEvent(new Event('input')); await sleep(300); R.all = document.querySelector('#main .et-shown').textContent; R.n = S.colony.cages.length;""" % json.dumps(r["cage"]["id"]))
+        check("Export ET on the Cages page follows the search / filters: only the cage listed is exported; with no filter the button counts every cage", r3["label"] == "📋 Export ET · 1 cage" and r3["text"] == want and r3["all"] == f"📋 Export ET · {r3['n']} cages", r3)
+        # --- I: the Rack tab (1st page): size in ⚙ Settings and in the tab, auto-place, move / swap, take out, undo, double-click, saved in the file
         r = run_js(window, """
             const S = MH.app.S, O = MH.ops, sleep = ms => new Promise(r => setTimeout(r, ms)), sz = () => { const g = O.rackConfig(S.colony); return { racks: g.racks, rows: g.rows, cols: g.cols }; };
             const fld = txt => [...document.querySelectorAll('.overlay label.fld')].find(l => l.textContent.startsWith(txt)).querySelector('input'), okBtn = () => document.querySelector('.overlay .form-btns button.primary');
@@ -421,7 +470,7 @@ def run(window, api):
             [...document.querySelectorAll('#main .bar button')].find(b => /Rack size/.test(b.textContent)).click(); await sleep(300);
             fld('Number of racks').value = '3'; fld('Rows per rack').value = '8'; fld('Columns per rack').value = '7'; okBtn().click(); await sleep(400);
             R.cfg2 = sz(); R.cells2 = document.querySelectorAll('#main .rcell').length; R.closed2 = !document.querySelector('.overlay');""", timeout=90)
-        check("a 4th tab 'Rack' exists; the default is 3 racks of 8 x 7 = 168 places", r["tabs"] == ["Cages", "Breeding", "Archive", "Rack"] and r["racks0"] == 3 and r["cells0"] == 168 and r["cfg0"] == {"racks": 3, "rows": 8, "cols": 7}, r)
+        check("the 'Rack' tab exists (it is the first tab); the default is 3 racks of 8 x 7 = 168 places", r["tabs"] == ["Rack", "Cages", "Breeding", "Archive"] and r["racks0"] == 3 and r["cells0"] == 168 and r["cfg0"] == {"racks": 3, "rows": 8, "cols": 7}, r)
         check("⚙ Settings has the rack size (shows 3 / 8 / 7); a bad number is refused in the dialog, which stays open", r["setVals"] == ["3", "8", "7"] and "Number of racks must be a whole number" in r["badErr"] and r["stillOpen"], r)
         check("saving Settings with 2 racks of 5 x 4 redraws the Rack tab (2 racks, 40 places) and is one undo step", r["cfg1"] == {"racks": 2, "rows": 5, "cols": 4} and r["racks1"] == 2 and r["cells1"] == 40 and r["undoLabel"] == "Rack size" and r["closed1"], r)
         check("the same size can be set on the Rack tab itself (‘Rack size…’)", r["cfg2"] == {"racks": 3, "rows": 8, "cols": 7} and r["cells2"] == 168 and r["closed2"], r)

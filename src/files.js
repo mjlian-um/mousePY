@@ -208,6 +208,7 @@
     await ready;
     if (!native()) return;
     st.info = await A().info();
+    if (MH.app && MH.app.setUpcoming) MH.app.setUpcoming(st.info.config.show_upcoming !== false, false);   // the Cages page's "Next 21 days" panel: on unless switched off on this computer
     if (MH.theme) { if (st.info.config.theme) MH.theme.set(st.info.config.theme, false); MH.theme.onChange(m => A().set_config({ theme: m })); }   // theme is remembered per computer (the window keeps no browser storage)
     document.querySelectorAll("[data-native]").forEach(e => { e.hidden = false; });
     document.body.classList.add("native");
@@ -217,6 +218,7 @@
     await checkRecovery();
   }
 
-  MH.files = { native, ready, init, openDialog, openPath, save, saveAs, retry, poll, autosaveNow, checkRecovery, renderBanner, syncDirty, saveText, settings, setReadOnly, msgBox, serialize, state: st,
+  const setConfig = patch => (native() ? A().set_config(patch).then(info => { st.info = info; return info; }) : Promise.resolve(null));   // per-computer settings (desktop app only)
+  MH.files = { native, ready, init, setConfig, openDialog, openPath, save, saveAs, retry, poll, autosaveNow, checkRecovery, renderBanner, syncDirty, saveText, settings, setReadOnly, msgBox, serialize, state: st,
     lastFile: () => (st.info && st.info.config.last_file) || "" };
 })(window.MH = window.MH || {});
