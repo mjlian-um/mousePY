@@ -1,7 +1,7 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><title>MouseHub tests</title>
+<html lang="en"><head><meta charset="utf-8"><title>mousePY tests</title>
 <style>body{font:14px/1.5 system-ui,sans-serif;margin:20px}.pass{color:#16a34a}.fail{color:#dc2626;font-weight:700}</style></head>
-<body><h1>MouseHub tests</h1><p>Serve the parent folder over http (e.g. <code>python -m http.server</code>) so this page can fetch <code>../2026-11.msj</code>.</p><pre id="out"></pre>
+<body><h1>mousePY tests</h1><p>Serve the parent folder over http (e.g. <code>python -m http.server</code>) so this page can fetch <code>../2026-11.msj</code>.</p><pre id="out"></pre>
 <script src="src/dates.js"></script><script src="src/breeding.js"></script><script src="src/msj.js"></script><script src="src/dom.js"></script><script src="src/ops.js"></script><script src="src/tracker.js"></script><script src="src/ics.js"></script><script src="src/pick.js"></script><script src="src/scale.js"></script><script src="src/mouseinfo.js"></script><script src="src/labels.js"></script><script src="src/rack.js"></script>
 <script>
 const out = document.getElementById("out"); let pass = 0, fail = 0;
@@ -187,8 +187,8 @@ fetch("../2026-11.msj").then(r => r.text()).then(async text => {
     eq("tracker import: 49 moms, all 49 matched a dam in the cages (1 of them had been moved to another cage), none missing", [r.moms, r.matched, r.gone, r.moved], [49, 49, 0, 1]);
     eq("tracker import: strain notes + purposes carried over", [c.breeding.strains["Col2a1 x mTmG"].purpose, (c.breeding.strains["Col2a1 x mTmG"].notes || "").includes("#988")], ["cross", true]);
     const tags = new Set(trk.strains.flatMap(s => s.cages.flatMap(cg => cg.moms.map(m => m.earTag)))), all = T.roster(c, { showHidden: true }), mine = all.filter(e => tags.has(e.tag));   // by ear tag: a mom moved to another cage (#1338 → 303) is still one of yours
-    /* the 11-06 data gave exactly the old tracker's numbers (102 events, 1 gone card, 11 timed); for the 11-09 / 11-10 data these are regression numbers of this code (11-10: 36 timed-stage + 13 E12.5 + 13 target + 21 wean + 2 + 0 for the mom who moved to cage 303 = 85) */
-    eq("REGRESSION (11-10 data): 85 calendar events for your tracked cages", T.collectEvents(mine).length, 85);
+    /* the 11-06 data gave exactly the old tracker's numbers (102 events, 1 gone card, 11 timed); for the 11-09 / 11-10 data these are regression numbers of this code (11-10: 36 timed-stage + 13 E12.5 + 13 target + 21 wean + 2 + 0 for the mom who moved to cage 303 = 85 before the weaned-litter rule; the 3 litters MouseJ had already weaned (cages 708, 688, 659) no longer give a wean event: 82) */
+    eq("REGRESSION (11-10 data): 82 calendar events for your tracked cages (the 3 litters already weaned in MouseJ are no longer on the cards)", T.collectEvents(mine).length, 82);
     eq("REGRESSION: no 'gone' card (every record has its dam)", all.filter(e => e.gone).length, 0);
     eq("REGRESSION: 10 timed cages", mine.filter(e => e.rec.timed).length, 10);
     eq("PARITY: plug 10/22 mom shows E12.5 11/3 + DOB 11/10", T.plainStatus(mine.find(e => e.cageId === "B2_10034-22698" && e.tag === "1234").rec), "plug 10/22 → E12.5 11/3, target DOB 11/10");
@@ -271,6 +271,45 @@ fetch("../2026-11.msj").then(r => r.text()).then(async text => {
     eq("…but a litter the tracker had NOT seen (different DOB) is filled in from the cage", pups(), lit.dob);
     T.importTrackerJson(c, mk(""));
     eq("a tracker file without that memory behaves as before (filled in from the cage)", pups(), lit.dob);
+  }
+  { // pups that the cage no longer has (weaned / removed) are cleared from the Breeding card; pups typed by hand that were never in the cage are not
+    const c = fromMsj(), ros = () => T.roster(c);
+    const withLit = ros().find(x => x.info && x.info.dam.uid && !x.rec.timed && x.info.dam.litter && x.info.cage.litters.length === 1), lit = withLit.info.dam.litter, CG = withLit.cageId, uid = withLit.info.dam.uid;
+    const get = id => ros().find(x => x.info && x.info.dam.uid === id), pups = id => { const r = get(id).rec; return [r.pupsDob, r.pupsBorn, r.pupsCurrent, r.src.pups, r.sections.includes("pups")]; };
+    withLit.rec.notes = "keep me"; withLit.rec.kids = true; withLit.rec.follow = true;
+    eq("fresh record is filled from the cage's litter (and remembers the cage had it)", pups(uid), [lit.dob, String(lit.count), String(lit.count), lit.dob, true]);
+    O.history.reset(); O.wean(c, CG, lit.uid, [{ sex: "F", count: lit.count, cageId: CG }]);
+    const r1 = get(uid).rec;
+    eq("wean the litter: the card's pups are cleared (DOB, born, now, Pups section); notes, kids+ and ★ follow stay as they were",
+       [pups(uid), r1.notes, r1.kids, r1.follow], [["", "", "", "", false], "keep me", true, true]);
+    eq("…and the card says nothing about a wean any more (no wean date / event from the record)", [T.compute(r1).wean, T.collectEvents([get(uid)]).filter(e => e.type === "wean").length], ["", 0]);
+    O.history.undo(c);
+    eq("Ctrl+Z on the wean brings the litter back, and the card is filled from it again", pups(uid), [lit.dob, String(lit.count), String(lit.count), lit.dob, true]);
+    O.history.redo(c);
+    eq("redo: cleared again", pups(uid)[0], "");
+    // a NEW litter of the same dam fills the card as usual
+    const l2 = O.addPups(c, CG, { count: 4, dob: "2026-11-09", motherUid: uid });
+    eq("a new litter after the wean fills the card (DOB, number)", pups(uid).slice(0, 3), ["2026-11-09", "4", "4"]);
+    O.wean(c, CG, l2.uid, [{ sex: "M", count: 4, cageId: CG }]);
+    eq("…and weaning that one clears it again", pups(uid).slice(0, 3), ["", "", ""]);
+    { const r = get(uid).rec; r.pupsDob = "2026-11-09"; r.pupsBorn = "4"; r.src.pups = "2026-11-09"; r.sections = ["pups"];   // the weaned litter's pups still on the card …
+      O.addPups(c, CG, { count: 3, dob: "2026-11-12", motherUid: uid });                                                           // … and the dam already has the next litter
+      eq("old litter weaned + next litter in the cage: the old pups go and the new litter fills the card in the same pass", pups(uid).slice(0, 3), ["2026-11-12", "3", "3"]); }
+    // typed by hand, never in the cage: left alone
+    const dry = ros().find(x => x.info && x.info.dam.uid && x.info.dam.uid !== uid && !x.rec.timed && !x.info.cage.litters.length && !x.info.dam.litter);
+    dry.rec.pupsDob = "2026-11-08"; dry.rec.pupsBorn = "5"; dry.rec.pupsCurrent = ""; dry.rec.src.pups = ""; dry.rec.sections = ["pups"];
+    eq("pups you typed on a card whose cage has no such litter (not entered in the cage yet) are NOT cleared", (ros(), pups(dry.info.dam.uid)), ["2026-11-08", "5", "", "", true]);
+    const l3 = O.addPups(c, dry.cageId, { count: 5, dob: "2026-11-08", motherUid: dry.info.dam.uid });
+    eq("once the cage has the same litter the card and cage agree (the card remembers it) …", pups(dry.info.dam.uid), ["2026-11-08", "5", "", "2026-11-08", true]);
+    O.wean(c, dry.cageId, l3.uid, [{ sex: "F", count: 5, cageId: dry.cageId }]);
+    eq("… and weaning it clears the card", pups(dry.info.dam.uid).slice(0, 3), ["", "", ""]);
+    // evidence from the weaned mice themselves (record never marked as seen)
+    const dry2 = ros().find(x => x.info && x.info.dam.uid && ![uid, dry.info.dam.uid].includes(x.info.dam.uid) && !x.rec.timed && !x.info.cage.litters.length);
+    const l4 = O.addPups(c, dry2.cageId, { count: 3, dob: "2026-11-05", motherUid: dry2.info.dam.uid }); O.wean(c, dry2.cageId, l4.uid, [{ sex: "M", count: 3, cageId: dry2.cageId }]);
+    dry2.rec.pupsDob = "2026-11-05"; dry2.rec.pupsBorn = "3"; dry2.rec.src.pups = "";
+    eq("pups on a card that exist as weaned mice of that mother (born that day) are cleared even if the card never saw the litter", pups(dry2.info.dam.uid).slice(0, 3), ["", "", ""]);
+    // timed records and records of a dam that is gone are never touched
+    const tm = ros().find(x => x.rec.timed); if (tm) { tm.rec.pupsDob = "2026-11-01"; tm.rec.src.pups = "2026-11-01"; eq("a timed record is never touched", (ros(), tm.rec.pupsDob), "2026-11-01"); }
   }
   { // a mom who was MOVED to another cage after the tracker was saved gets her record back (same ear tag + same mouseline, only when unambiguous)
     const c = fromMsj(), e = T.roster(c).find(x => x.cageId === "B_10035-00666" && x.tag === "1174"), strain = e.strain, CG = "B_10035-00666";

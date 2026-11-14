@@ -11,7 +11,7 @@ Apple's private MultitouchSupport.framework (the same C functions and the same M
     MTRegisterContactFrameCallback + MTDeviceStart   call us for every frame of touches
     touches[0].pressure                          the reading, in grams
 
-Everything that needs a real Mac lives in MacTrackpad.  Trackpad (the base class) is the small interface the rest of MouseHub uses, and
+Everything that needs a real Mac lives in MacTrackpad.  Trackpad (the base class) is the small interface the rest of mousePY uses, and
 FakeTrackpad implements it for tests and for debugging on a computer without a trackpad (python host/app.py --fake-trackpad).
 """
 from __future__ import annotations
@@ -90,7 +90,7 @@ def pick_device(devices: list[dict]):
 
 # ---------------------------------------------------------------- interface
 class Trackpad:
-    """What MouseHub needs: info(), start(), stop(), read().  `read()` never blocks and never raises."""
+    """What mousePY needs: info(), start(), stop(), read().  `read()` never blocks and never raises."""
 
     simulated = False
 

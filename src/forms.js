@@ -204,7 +204,10 @@
       const noteFor = (r, used) => {
         const id = r.cageId.trim(); if (!id) return { t: used ? "Enter the cage these go to." : "", warn: !!used };
         const to = O.cageById(col, id);
-        if (!to) return { t: `New cage — will be created in ${c.strain}.` };
+        if (!to) {   // a NEW cage takes its type from the number's first letters (F_… female, M_… male): warn when that contradicts the sex of the pups
+          const ty = MH.msj.cageType(id), wrong = r.sex === "M" ? ty === "female" : maleType({ type: ty });
+          return { t: `New cage — will be created in ${c.strain}.` + (wrong ? ` ⚠ the number starts with “${MH.msj.cagePrefix(id)}”, which makes it a ${ty} cage, but these are ${r.sex === "M" ? "males" : "females"}` : ""), warn: wrong };
+        }
         const bits = [`Existing cage · ${plural(to.mice.length, "mouse")}`];
         if (to.strain !== c.strain) bits.push(`⚠ in mouseline "${to.strain}" (the pups will join it)`);
         if (r.sex === "M" && to.type === "female") bits.push("⚠ looks like a female cage");

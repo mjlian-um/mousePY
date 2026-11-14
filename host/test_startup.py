@@ -62,7 +62,7 @@ class StartupMessage(unittest.TestCase):
         finally:
             sys.stderr = old_err
         self.assertEqual(len(shown), 1)                      # the box was still shown
-        self.assertIn("MouseHub could not open its window", shown[0])
+        self.assertIn("mousePY could not open its window", shown[0])
 
     def test_a_failing_message_box_is_not_fatal(self):
         def boom(_text):
@@ -71,7 +71,7 @@ class StartupMessage(unittest.TestCase):
 
     def test_source_run_does_not_invent_a_path(self):
         t = app.startup_failure_text(blocked_error(), frozen=False, platform="win32")
-        self.assertIn("<the MouseHub folder>", t)
+        self.assertIn("<the mousePY folder>", t)
 
 
 if __name__ == "__main__":

@@ -103,7 +103,7 @@
 
   /* start the trackpad and call onSample({t, touching, raw, touches, frames, age}) ~20x a second. -> {ok, stop, info} or {ok:false, message} */
   async function open(onSample, onError) {
-    const A = api(); if (!A) return { ok: false, message: "The trackpad scale needs the MouseHub desktop app (this is a plain browser page)." };
+    const A = api(); if (!A) return { ok: false, message: "The trackpad scale needs the mousePY desktop app (this is a plain browser page)." };
     const info = await A.scale_info();
     if (!info.available) return { ok: false, message: info.reason || "No trackpad scale is available on this computer.", info };
     const st = await A.scale_start();

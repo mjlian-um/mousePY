@@ -1,4 +1,4 @@
-"""MouseHub desktop host.
+"""mousePY desktop host.
 
 A native window (pywebview: WebView2 on Windows, WKWebView on macOS) showing the same HTML interface, plus a Python bridge for everything a
 browser cannot do safely: open / save in place on a network drive, one-writer lock, backups, change detection, local recovery copy, and
@@ -27,7 +27,7 @@ INDEX = ROOT / "index.html"
 VERSION = "0.3"
 # pywebview only accepts  "Words and spaces (*.ext;*.ext)"  here — any other character in the description (a "/", a "-"...) makes the dialog raise
 # and nothing opens. host/test_storage.py checks these strings against pywebview's own parser.
-TYPES = ("MouseHub and MouseJ files (*.json;*.msj;*.xml)", "All files (*.*)")
+TYPES = ("mousePY and MouseJ files (*.json;*.msj;*.xml)", "All files (*.*)")
 
 
 class Session:
@@ -159,7 +159,7 @@ class Api:
             kw["directory"] = d
         r = self._pick("save", **kw)
         if r.get("ok") and r.get("path") and not Path(r["path"]).suffix:
-            r["path"] += ".json"   # a name typed without an extension still becomes a MouseHub file that the Open dialog can see
+            r["path"] += ".json"   # a name typed without an extension still becomes a mousePY file that the Open dialog can see
         return r
 
     def save_text(self, name, text):
@@ -179,7 +179,7 @@ class Api:
 
     # ---------------------------------------------------------------- open / save
     def open_path(self, path, take_over=False):
-        """Read a file. MouseHub .json files are opened under the one-writer lock (read-only if someone else holds it)."""
+        """Read a file. mousePY .json files are opened under the one-writer lock (read-only if someone else holds it)."""
         try:
             self._release_all()
             av = storage.ensure_available(path, self._cfg.data.get("smb_url", ""))
@@ -288,7 +288,7 @@ class Api:
 
 def make_window(api: Api, hidden: bool = False):
     import webview
-    window = webview.create_window("MouseHub", url=str(INDEX), js_api=api, width=1440, height=900, min_size=(960, 620), hidden=hidden)
+    window = webview.create_window(f"mousePY {VERSION}", url=str(INDEX), js_api=api, width=1440, height=900, min_size=(960, 620), hidden=hidden)
     api._window = window
 
     def on_closing():
@@ -311,28 +311,28 @@ def startup_failure_text(exc: BaseException, app_dir: Path = Path(sys.executable
     last = (str(exc).strip().splitlines() or [type(exc).__name__])[0]
     detail = f"\n\nTechnical detail: {type(exc).__name__}: {last[:300]}"
     if platform != "win32":
-        return f"MouseHub could not open its window.{detail}"
+        return f"mousePY could not open its window.{detail}"
     chain, e = [], exc
     while e is not None and len(chain) < 6:
         chain.append(str(e)); e = e.__cause__ or e.__context__
     blocked = any(("Python.Runtime" in s or "clr_loader" in s or "pythonnet" in s) for s in chain)
     if blocked:
-        where = str(app_dir) if frozen else "<the MouseHub folder>"      # the folder that holds MouseHub.exe (and _internal\)
-        return ("MouseHub could not open its window, probably because Windows has blocked its program files. That happens when the .zip was "
+        where = str(app_dir) if frozen else "<the mousePY folder>"      # the folder that holds mousePY.exe (and _internal\)
+        return ("mousePY could not open its window, probably because Windows has blocked its program files. That happens when the .zip was "
                 "downloaded or sent by e-mail / chat, and it is easy to fix (once):\n\n"
                 "1) Close this message.\n"
                 "2) Open PowerShell (Start menu → type PowerShell) and run:\n\n"
                 f"Get-ChildItem -Recurse '{where}' | Unblock-File\n\n"
-                "3) Start MouseHub again.\n\n"
+                "3) Start mousePY again.\n\n"
                 "(Or delete the unpacked folder, right-click the .zip → Properties → tick Unblock → OK, and unpack it again. The setup.exe installer "
                 "does not have this problem.)" + detail)
-    return ("MouseHub could not open its window.\n\nIt needs Microsoft's WebView2 runtime (Windows 11 and an up-to-date Windows 10 already have it; "
-            "otherwise install it from microsoft.com/edge/webview2). If that is not the reason, send this text to whoever looks after MouseHub." + detail)
+    return ("mousePY could not open its window.\n\nIt needs Microsoft's WebView2 runtime (Windows 11 and an up-to-date Windows 10 already have it; "
+            "otherwise install it from microsoft.com/edge/webview2). If that is not the reason, send this text to whoever looks after mousePY." + detail)
 
 
 def _message_box(text: str) -> None:
     import ctypes
-    ctypes.windll.user32.MessageBoxW(0, text, "MouseHub", 0x10)   # MB_ICONERROR
+    ctypes.windll.user32.MessageBoxW(0, text, "mousePY", 0x10)   # MB_ICONERROR
 
 
 def show_startup_failure(exc: BaseException, box=None) -> str:
@@ -353,7 +353,7 @@ def show_startup_failure(exc: BaseException, box=None) -> str:
 
 
 def main():
-    ap = argparse.ArgumentParser(description="MouseHub desktop app")
+    ap = argparse.ArgumentParser(description="mousePY desktop app")
     ap.add_argument("--selftest", action="store_true", help="drive the real window + Python storage end to end, then exit")
     ap.add_argument("--debug", action="store_true", help="enable the browser dev tools")
     ap.add_argument("--fake-trackpad", action="store_true", help="debugging on a computer without a Force Touch trackpad: the weighing window gets a simulated one")

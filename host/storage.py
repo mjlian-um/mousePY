@@ -1,4 +1,4 @@
-"""MouseHub storage layer: everything that touches files on a (possibly shared / network) drive.
+"""mousePY storage layer: everything that touches files on a (possibly shared / network) drive.
 
 No GUI imports, so it is unit-testable (see test_storage.py).  Design rules, all aimed at a team sharing one file on an SMB drive
 (Windows: a mapped letter such as Z:\\ ; macOS: /Volumes/<share> after the smb:// link has mounted it):
@@ -39,7 +39,8 @@ LOCK_SUFFIX = ".lock"
 
 # ---------------------------------------------------------------- app folder + per-machine config
 def app_dir() -> Path:
-    """Per-machine folder for config + local working copies (NOT on the shared drive). MOUSEHUB_HOME overrides (tests)."""
+    """Per-machine folder for config + local working copies (NOT on the shared drive). MOUSEHUB_HOME overrides (tests).
+    The folder keeps its old name "MouseHub" on purpose: the app was renamed mousePY, but renaming this folder would strand everybody's settings and unsaved-work copies."""
     env = os.environ.get("MOUSEHUB_HOME")
     if env:
         d = Path(env)
@@ -401,6 +402,6 @@ def ensure_available(path, smb_url: str = "", wait: float = 25.0, poll: float = 
             time.sleep(poll)
         return {"ok": False, "message": f"Asked macOS to connect to {smb_url}, but the folder {p.parent} did not appear. Finish the connection (password prompt?) and try again."}
     if plat == "darwin":
-        return {"ok": False, "message": f"{p.parent} is not available. Connect to the server first (Finder → Go → Connect to Server, or click your smb:// link), or enter the smb:// address in Settings so MouseHub can do it for you."}
+        return {"ok": False, "message": f"{p.parent} is not available. Connect to the server first (Finder → Go → Connect to Server, or click your smb:// link), or enter the smb:// address in Settings so mousePY can do it for you."}
     drive = p.drive or ""
     return {"ok": False, "message": f"{p.parent} is not available." + (f" If {drive} is a network drive, reconnect it in File Explorer (open {drive} once), then retry." if drive else " Check that the network drive is connected, then retry.")}

@@ -37,6 +37,7 @@ input[type=search]{font:inherit;color:inherit;background:var(--panel);border:1px
 
 header{flex:0 0 auto;background:var(--panel);border-bottom:1px solid var(--line);padding:8px 14px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
 header h1{font-size:16px;margin:0 8px 0 0}
+header h1 small{font-size:11px;font-weight:400;color:var(--muted);margin-left:2px;cursor:default}
 #status{flex:1;min-width:200px;font-size:12px;color:var(--muted)}
 
 .layout{flex:1;display:grid;grid-template-columns:220px minmax(0,1fr) 300px;min-height:0}

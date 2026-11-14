@@ -1,4 +1,4 @@
-"""Look at the Mac trackpad scale without opening MouseHub (nothing is saved anywhere).
+"""Look at the Mac trackpad scale without opening mousePY (nothing is saved anywhere).
 
     macOS:    .venv/bin/python host/check_trackpad.py                 live readout for 60 seconds (Ctrl+C stops it)
               .venv/bin/python host/check_trackpad.py --known 20      also works out the correction factor from a weight you know (grams)
@@ -7,7 +7,7 @@ What to do while it runs (the same three steps as the weighing window):
   1. rest ONE finger lightly on the pad and leave it there - the script zeroes on it ("zeroed at ... g")
   2. put the load on the pad (a small cup first, then the weight / the mouse) - keep the finger where it is
   3. read the "net" number; with --known it prints "steady at ... g -> correction factor ..." once the number is steady for 3 seconds
-Lift the load off and put the next one on to repeat. Send the whole output to whoever maintains MouseHub if anything looks wrong.
+Lift the load off and put the next one on to repeat. Send the whole output to whoever maintains mousePY if anything looks wrong.
 
     --fake    no Mac needed: a simulated finger (12 g) and a simulated 25 g load, to see what the output looks like
 """

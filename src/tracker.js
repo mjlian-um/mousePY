@@ -137,13 +137,33 @@
       if (rec.pupsBorn === "") rec.pupsBorn = d.litter.count ? String(d.litter.count) : "";
       if (rec.pupsCurrent === "") rec.pupsCurrent = d.litter.count ? String(d.litter.count) : "";
       addSection(rec, "pups");
-    }
+    } else if (rec.pupsDob && d.litter && d.litter.dob === rec.pupsDob && rec.src.pups !== rec.pupsDob) rec.src.pups = rec.pupsDob;   // typed by hand and now the same as the cage's litter: remember the cage has it (so weaning it later clears the card)
+  }
+  /* The other half of "stay in step with the cage": pups that the cage no longer has.  The record's pups (DOB / born / now) are a copy of the cage's
+     litter; once that litter is weaned (or removed) the card must not keep showing pups that are not there.  A record's pups are cleared when
+       · the cage has NO litter with that DOB any more, and
+       · the pups are known to be gone from the cage, not just changed:  they exist as weaned mice (a mouse born on that DOB whose mother is this
+         dam), or the record had them from the cage (src.pups === pupsDob) and the cage has no litter at all now.
+     (A cage that still has a litter of another DOB with no weaned mice for the record's DOB is a CHANGED litter, e.g. after Ctrl+Z on "Update cage":
+     the record keeps what you typed and the ⚠ shows.)  Pups you typed by hand that were never in the cage are left alone.  Only the pups fields are
+     cleared (and the Pups section closed): notes, plug dates and the stage buttons (kids+ ...) stay as you set them.  src.pups is reset, so if the
+     litter comes back (Ctrl+Z on the wean) the record is filled again, and a NEW litter fills it as usual.  Returns true when it cleared. */
+  function reconcilePups(rec, info, colony) {
+    if (rec.timed || !rec.pupsDob) return false;
+    if (info.cage.litters.some(l => l.dob === rec.pupsDob)) return false;           // still in the cage (any litter of the cage: conservative in multi-dam cages)
+    const uid = info.dam.uid, seen = !!rec.src && rec.src.pups === rec.pupsDob;
+    const weaned = !!uid && colony.cages.some(c => c.mice.some(m => m.motherUid === uid && m.dob === rec.pupsDob));
+    if (!weaned && !(seen && !info.cage.litters.length)) return false;
+    rec.pupsDob = ""; rec.pupsBorn = ""; rec.pupsCurrent = ""; rec.src.pups = "";
+    rec.sections = rec.sections.filter(k => k !== "pups");
+    return true;
   }
   function recordFor(colony, info) {
     const br = ensureBreeding(colony);
     const snap = { strain: info.cage.strain, cageId: info.cage.id, cageShort: info.cage.short, tag: info.dam.tag, genotype: info.dam.genotype, dob: info.dam.dob };
     let rec = br.dams[info.key];
     if (!rec) rec = br.dams[info.key] = ensureRec({ timed: info.cage.type === "timed", snap }); else { ensureRec(rec); rec.snap = snap; }
+    reconcilePups(rec, info, colony);   // first: pups that were weaned / removed go, so a newer litter of the cage can fill the record in the same pass
     supplement(rec, info);
     return rec;
   }
@@ -306,6 +326,6 @@
     colony.breeding = br; return { moms, matched, gone: moms - matched, moved };
   }
 
-  MH.tracker = { SECTIONS, STAGES, stageOn, setStage, TYPE_LABEL, TYPE_SHORT, TYPE_CLS, ES_CLS, cmpET, ensureBreeding, ensureRec, compute, pupCounts, pupsMismatch, pupsToCage, timedStages, damInfos, recordFor, roster, strainNames, cageMale,
+  MH.tracker = { SECTIONS, STAGES, stageOn, setStage, TYPE_LABEL, TYPE_SHORT, TYPE_CLS, ES_CLS, cmpET, ensureBreeding, ensureRec, compute, pupCounts, pupsMismatch, pupsToCage, reconcilePups, timedStages, damInfos, recordFor, roster, strainNames, cageMale,
     collectEvents, collectEstRanges, maleUsage, upcoming, plainStatus, meaningfulCount, addManualDam, removeEntry, carryBreeding, isTrackerJson, importTrackerJson };
 })(window.MH = window.MH || {});

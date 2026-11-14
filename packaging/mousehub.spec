@@ -1,5 +1,5 @@
 # -*- mode: python ; coding: utf-8 -*-
-# PyInstaller recipe for MouseHub (Windows + macOS). Run it through  python packaging/build.py  (see that file); it is plain Python, so it is
+# PyInstaller recipe for mousePY (Windows + macOS). Run it through  python packaging/build.py  (see that file); it is plain Python, so it is
 # also the "installer settings" file: what goes into the app, what is left out, and how the macOS .app is described.
 import os
 import re
@@ -26,19 +26,19 @@ excludes = ["tkinter", "PyQt5", "PyQt6", "PySide2", "PySide6", "qtpy", "gi", "ce
 
 a = Analysis([str(ROOT / "host" / "app.py")], pathex=[str(ROOT / "host")], datas=datas, hiddenimports=hidden, excludes=excludes, noarchive=False)
 pyz = PYZ(a.pure)
-exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name="MouseHub", console=CONSOLE, upx=False)   # upx=False: compressed exes upset virus scanners
-coll = COLLECT(exe, a.binaries, a.datas, upx=False, name="MouseHub")
+exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name="mousePY", console=CONSOLE, upx=False)   # upx=False: compressed exes upset virus scanners
+coll = COLLECT(exe, a.binaries, a.datas, upx=False, name="mousePY")
 
 if MAC:
     app = BUNDLE(
-        coll, name="MouseHub.app", bundle_identifier="io.github.mjlian-um.mousehub", version=VERSION,
+        coll, name="mousePY.app", bundle_identifier="io.github.mjlian-um.mousehub", version=VERSION,
         info_plist={
-            "CFBundleName": "MouseHub", "CFBundleDisplayName": "MouseHub", "CFBundleShortVersionString": VERSION,
+            "CFBundleName": "mousePY", "CFBundleDisplayName": "mousePY", "CFBundleShortVersionString": VERSION,
             "NSHighResolutionCapable": True, "LSMinimumSystemVersion": "11.0",
             # the sentences macOS shows when the app first touches these places
-            "NSNetworkVolumesUsageDescription": "MouseHub opens and saves the lab's shared colony file on the network drive.",
-            "NSDocumentsFolderUsageDescription": "MouseHub opens and saves colony files.",
-            "NSDesktopFolderUsageDescription": "MouseHub opens and saves colony files.",
-            "NSDownloadsFolderUsageDescription": "MouseHub opens and saves colony files.",
+            "NSNetworkVolumesUsageDescription": "mousePY opens and saves the lab's shared colony file on the network drive.",
+            "NSDocumentsFolderUsageDescription": "mousePY opens and saves colony files.",
+            "NSDesktopFolderUsageDescription": "mousePY opens and saves colony files.",
+            "NSDownloadsFolderUsageDescription": "mousePY opens and saves colony files.",
         },
     )

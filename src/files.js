@@ -57,7 +57,7 @@
     return r;
   }
   function conflictDialog(text) {
-    msgBox("The file changed on the drive", `${base(S().path)} was changed by someone (or another copy of MouseHub) after you opened it.\nSaving now would erase their changes. Their version is kept in the backups folder either way.`, [
+    msgBox("The file changed on the drive", `${base(S().path)} was changed by someone (or another copy of mousePY) after you opened it.\nSaving now would erase their changes. Their version is kept in the backups folder either way.`, [
       { label: "Save as a new file…", primary: true, onclick: () => saveAs() },
       { label: "Overwrite their changes", danger: true, onclick: async () => afterSave(await A().save(S().path, text, true), text) },
       { label: "Reload from drive (drop my changes)", onclick: () => openPath(S().path, { force: true }) },
@@ -122,7 +122,7 @@
     const btn = (label, fn, cls) => h("button", { class: "mini " + (cls || ""), onclick: fn }, label);
     if (s.readOnly) {
       const ho = s.holder;
-      const why = s.lockLost ? "You lost the lock — someone took over while MouseHub could not reach the drive. Your changes are still here; save them as a copy."
+      const why = s.lockLost ? "You lost the lock — someone took over while mousePY could not reach the drive. Your changes are still here; save them as a copy."
         : ho ? `${ho.user} on ${ho.host} has this file open${ho.since ? " since " + hhmm(ho.since) : ""}${ho.stale ? ` — no sign of life for ${Math.round(ho.age / 60)} min (looks stale)` : ""}.` : "This file is open elsewhere.";
       el.append(h("b", null, "🔒 Read-only"), h("span", null, why), h("span", { class: "spacer" }), btn("Retry", () => retry(false)),
         h("label", { class: "kv" }, (() => { const c = h("input", { type: "checkbox" }); c.checked = st.notify; c.onchange = () => { st.notify = c.checked; say(st.notify ? "Will check every 15 s and load the file when it is free." : "Stopped checking."); }; return c; })(), " notify me when it's free"),
@@ -154,7 +154,7 @@
     if (!native()) return;
     const recs = await A().recoveries(); if (!recs.length) return;
     const r = recs[0], label = r.path ? base(r.path) : "an unsaved file";
-    msgBox("Recover unsaved work?", `MouseHub found changes to ${label} from ${new Date(r.savedAt).toLocaleString()} that were never saved (the app or the drive stopped first).`, [
+    msgBox("Recover unsaved work?", `mousePY found changes to ${label} from ${new Date(r.savedAt).toLocaleString()} that were never saved (the app or the drive stopped first).`, [
       { label: "Recover", primary: true, onclick: () => recover(r) }, { label: "Discard", danger: true, onclick: () => A().discard_recovery(r.key) }, { label: "Decide later" }]);
   }
   async function recover(r) {
@@ -182,7 +182,7 @@
       hint: i === 0 ? "Shared by the whole team: this is saved in the data file (Save), not only on this computer. Rack names, row / column names (A–G, N–T …, from either end) and a different size for one rack: Rack page ▸ “✎ Edit” on that rack." : undefined }));
     form("Settings", [
       { key: "user_name", label: "Your name (teammates see it when you have the file open)", value: c.user_name || st.info.user },
-      { key: "smb_url", label: "Mac: smb:// address of the shared drive", value: c.smb_url || "", placeholder: "smb://server/share", hint: "MouseHub clicks this link for you when the drive is not connected. Leave empty on Windows." },
+      { key: "smb_url", label: "Mac: smb:// address of the shared drive", value: c.smb_url || "", placeholder: "smb://server/share", hint: "mousePY clicks this link for you when the drive is not connected. Leave empty on Windows." },
       { key: "backup_keep", label: "Old versions to keep (safety backups)", type: "number", min: 5, step: 1, value: c.backup_keep || 40,
         hint: `Each time you save, the version being replaced is copied into a "backups" folder next to the data file${folder ? " (now: " + folder + ")" : ""} — at most one copy per 10 minutes, and always one at the first save after opening. When there are more copies than this number, the oldest are deleted. Raise it to be able to go back further in time; to restore, copy a backup file over the data file.` },
       ...(scale ? [   // Mac trackpad scale: how steady a reading must be before it is recorded by itself, and a correction factor
@@ -208,6 +208,8 @@
     await ready;
     if (!native()) return;
     st.info = await A().info();
+    const ver = document.getElementById("appVer");   // the version sits next to the name in the header (the desktop app knows it; a plain browser page does not)
+    if (ver && st.info.version) { ver.textContent = "v" + st.info.version; ver.title = `mousePY version ${st.info.version} · ${st.info.platform === "darwin" ? "Mac" : st.info.platform === "win32" ? "Windows" : st.info.platform}`; ver.hidden = false; }
     if (MH.app && MH.app.setUpcoming) MH.app.setUpcoming(st.info.config.show_upcoming !== false, false);   // the Cages page's "Next 21 days" panel: on unless switched off on this computer
     if (MH.theme) { if (st.info.config.theme) MH.theme.set(st.info.config.theme, false); MH.theme.onChange(m => A().set_config({ theme: m })); }   // theme is remembered per computer (the window keeps no browser storage)
     document.querySelectorAll("[data-native]").forEach(e => { e.hidden = false; });

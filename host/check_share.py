@@ -1,7 +1,7 @@
-"""Checks that a (network) folder behaves well enough for MouseHub's shared-file scheme.
+"""Checks that a (network) folder behaves well enough for mousePY's shared-file scheme.
 
-    Windows:  .venv\\Scripts\\python host\\check_share.py  Z:\\MouseHub
-    macOS:    .venv/bin/python host/check_share.py  /Volumes/Lab/MouseHub
+    Windows:  .venv\\Scripts\\python host\\check_share.py  Z:\\mousePY
+    macOS:    .venv/bin/python host/check_share.py  /Volumes/Lab/mousePY
 
 It creates a hidden temp sub-folder inside the folder you give, runs the checks, and deletes it again. It never touches your data files.
 Run it on EVERY kind of computer that will use the share (Windows and Mac) and send me the output if anything says WARN or FAIL.

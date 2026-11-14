@@ -13,7 +13,7 @@
                       weightRecords:[{date,weight,time?,source?}], injectionRecords:[{date,name}], ageReminders:[{type,age}], dateCreated}],
                litters:[{uid,dob,count,fur,motherTag,motherUid,fatherTag,fatherUid,strain,notes,dateCreated}]}],
        archive:[{uid,tag,sex,dob,genotype,fur,strain,cage,sacDate,reason,motherTag,fatherTag,motherUid,fatherUid,notes,isPregnant,matings,weightRecords,injectionRecords}] }
-     A cage may also carry slot:{rack,row,col} (its place on the Rack tab; MouseHub only), and settings.rackCount / rackRows / rackCols the rack size.
+     A cage may also carry slot:{rack,row,col} (its place on the Rack tab; mousePY only), and settings.rackCount / rackRows / rackCols the rack size.
    NOTE: weight/injection/age-reminder record shapes come from MouseJ's class definitions; your current file has none, so that
    part of the reader is untested against real data. */
 (function (MH) {

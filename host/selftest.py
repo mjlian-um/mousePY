@@ -19,7 +19,7 @@ MSJ = Path(os.environ.get("MOUSEHUB_TEST_MSJ") or HERE.parent.parent / "2026-11.
 
 
 def msj_cage_count() -> int:
-    """How many cages the file really holds, counted straight from its XML (one <Cage ...> element each), independent of MouseHub's own reader.
+    """How many cages the file really holds, counted straight from its XML (one <Cage ...> element each), independent of mousePY's own reader.
     Used instead of a hard-coded number so the test does not break every time the data file is replaced."""
     import re
     return len(re.findall(r"<Cage ", MSJ.read_text(encoding="utf-8-sig", errors="replace")))
@@ -125,7 +125,7 @@ def run(window, api):
         check("the banner warned 'Not saved yet' before, and is gone after Save", "Not saved yet" in r["bannerBefore"] and "Not saved yet" not in r["banner"] and not r["overlay"], r)
         check("Save on an imported .msj asks where, writes the file, takes the lock", f1.exists() and Path(str(f1) + ".lock").exists() and r["path"] == str(f1) and r["dirty2"] is False, r)
         saved = json.loads(f1.read_text(encoding="utf-8"))
-        check("saved file is MouseHub JSON with who/when stamped in", saved["format"] == "mousehub" and saved["meta"]["revision"] == 1 and saved["meta"]["savedBy"], saved.get("meta"))
+        check("saved file is mousePY JSON (format \"mousehub\", kept so old files still open) with who/when stamped in", saved["format"] == "mousehub" and saved["meta"]["revision"] == 1 and saved["meta"]["savedBy"], saved.get("meta"))
         check("the added mouse is in the saved file", any(m["tag"] == "ST1" for c in saved["cages"] for m in c["mice"]))
         check("banner shows the path and that you hold the file", str(f1) in r["banner"] and "you hold the file" in r["banner"], r["banner"])
         lock = json.loads(Path(str(f1) + ".lock").read_text())
@@ -418,6 +418,8 @@ def run(window, api):
             const S = MH.app.S, sleep = ms => new Promise(r => setTimeout(r, ms)), shown = () => getComputedStyle(document.getElementById('right')).display !== 'none', ncols = () => getComputedStyle(document.querySelector('.layout')).gridTemplateColumns.split(' ').length;
             const tab = t => { document.querySelector('.tabs button[data-tab=' + t + ']').click(); return sleep(400); };
             R.tabs = [...document.querySelectorAll('.tabs button')].map(b => b.dataset.tab);
+            const av = document.getElementById('appVer');
+            R.ver = { text: av.textContent, shown: !av.hidden, tip: av.title, h1: document.querySelector('header h1').textContent.replace(/\\s+/g, ' ').trim(), doc: document.title };
             await tab('cages');
             R.on = { shown: shown(), cols: ncols(), panel: !!document.querySelector('#right .up-hd'), btn: document.getElementById('btnUp').classList.contains('on') };
             document.getElementById('btnUp').click(); await sleep(500);
@@ -435,6 +437,9 @@ def run(window, api):
             R.title = ov.querySelector('h3').textContent; R.text = ta.value; R.ro = ta.readOnly; R.btns = [...ov.querySelectorAll('button')].map(b => b.textContent);
             const copy = [...ov.querySelectorAll('button')].find(b => b.textContent === 'Copy'); copy.click(); await sleep(400); R.copied = copy.textContent;""", timeout=90)
         check("page order is Rack, Cages, Breeding, Archive (Cages is still the page that opens first)", r["tabs"] == ["rack", "cages", "breeding", "archive"], r["tabs"])
+        ver = g["VERSION"]
+        check("the app is called mousePY: the header shows the name with the version beside it (tooltip names version and system), the page title says mousePY and the window title carries name + version",
+              r["ver"]["text"] == "v" + ver and r["ver"]["shown"] and ver in r["ver"]["tip"] and r["ver"]["h1"] == "🐭 mousePY v" + ver and r["ver"]["doc"] == "mousePY" and window.title == "mousePY " + ver, (r["ver"], window.title))
         check("Cages page: the ‘Next 21 days’ panel is on by default and the 📅 button switches it off (cages use the full width) and on again; its own Hide ✕ does the same; other pages keep their right-hand panel",
               r["on"] == {"shown": True, "cols": 3, "panel": True, "btn": True} and r["off"] == {"shown": False, "cols": 2, "btn": False, "s": False} and r["breeding"] and r["archive"] and r["stillOff"] and r["backOn"] == {"shown": True, "cols": 3} and r["hid"] and r["final"], r)
         check("the choice is stored in this computer's settings file (off -> false, on -> true)", r["cfgOff"] is False and r["cfgOn"] is True and api._cfg.data["show_upcoming"] is True, (r["cfgOff"], r["cfgOn"], api._cfg.data.get("show_upcoming")))
@@ -454,6 +459,29 @@ def run(window, api):
             const ov = document.querySelector('.overlay'); R.text = ov.querySelector('textarea').value; R.title = ov.querySelector('h3').textContent; ov.remove();
             q.value = ''; q.dispatchEvent(new Event('input')); await sleep(300); R.all = document.querySelector('#main .et-shown').textContent; R.n = S.colony.cages.length;""" % json.dumps(r["cage"]["id"]))
         check("Export ET on the Cages page follows the search / filters: only the cage listed is exported; with no filter the button counts every cage", r3["label"] == "📋 Export ET · 1 cage" and r3["text"] == want and r3["all"] == f"📋 Export ET · {r3['n']} cages", r3)
+        # --- O: weaning a litter takes its pups off the dam's Breeding card (Ctrl+Z puts them back); the wean window warns when a NEW cage's letters contradict the sex of the pups
+        r = run_js(window, """
+            const S = MH.app.S, T = MH.tracker, O = MH.ops, sleep = ms => new Promise(r => setTimeout(r, ms));
+            const cardOf = e => [...document.querySelectorAll('#main .card')].find(c => c.querySelector('.cageno').firstChild.textContent === e.short && c.querySelector('.tag').textContent.startsWith('#' + e.tag));
+            S.tab = 'breeding'; MH.app.renderAll(); await sleep(300);
+            const ent = T.roster(S.colony).find(x => !x.gone && !x.manual && !x.rec.timed && x.info && x.info.dam.uid && x.info.dam.litter && x.info.cage.litters.length === 1 && x.tag);
+            R.found = !!ent; const lit = ent.info.dam.litter, CG = ent.cageId; R.count = lit.count;
+            ent.rec.folded = false; if (!ent.rec.sections.includes('pups')) ent.rec.sections.push('pups'); MH.app.renderAll(); await sleep(300);
+            const showing = () => { const c = cardOf(ent); return c ? { section: /# born/.test(c.innerText), head: /wean\\s+\\d/.test(c.querySelector('.hd-mid').innerText) } : null; };
+            R.before = showing();
+            MH.forms.wean(S, CG, lit.uid, MH.app.after); await sleep(300);
+            const ov = document.querySelector('.overlay'), row = ov.querySelector('.wn-row'), note = () => row.querySelector('.wn-note').textContent;
+            const set = (el, v) => { el.value = v; el.dispatchEvent(new Event('input')); };
+            const inputs = row.querySelectorAll('input'); set(inputs[0], String(lit.count)); set(inputs[1], 'F_99999-99901'); await sleep(100); R.noteWrong = note();
+            set(inputs[1], 'M_99999-99901'); await sleep(100); R.noteRight = note();
+            [...ov.querySelectorAll('button')].find(b => b.textContent === 'Wean').click(); await sleep(500);
+            R.status = document.getElementById('status').textContent; const nc = O.cageById(S.colony, 'M_99999-99901'); R.newCage = nc ? nc.mice.length : -1;
+            S.tab = 'breeding'; MH.app.renderAll(); await sleep(300); R.after = showing(); R.rec = [ent.rec.pupsDob, ent.rec.pupsBorn, ent.rec.sections.includes('pups')];
+            MH.app.undo(); await sleep(400); S.tab = 'breeding'; MH.app.renderAll(); await sleep(300); R.undone = showing(); R.recUndone = ent.rec.pupsDob === lit.dob; R.cageGone = !O.cageById(S.colony, 'M_99999-99901');""", timeout=90)
+        check("Breeding card with a litter in the cage shows the pups (Pups section + 'wean' date in the header)", r["found"] and r["before"] == {"section": True, "head": True}, r)
+        check("Wean window: a NEW cage whose number starts with F for male pups is flagged (⚠ … female cage); M_ for males is not", "⚠" in r["noteWrong"] and "female cage" in r["noteWrong"] and "⚠" not in r["noteRight"] and r["noteRight"].startswith("New cage"), (r["noteWrong"], r["noteRight"]))
+        check("after the wean the dam's card no longer shows pups (section, DOB, numbers, wean date all gone) and the pups are in the new cage", r["status"].startswith("Weaned") and r["newCage"] == r["count"] and r["after"] == {"section": False, "head": False} and r["rec"] == ["", "", False], r)
+        check("Ctrl+Z on the wean: the litter is back in the cage, the new cage is gone, and the card shows the pups again", r["undone"] == {"section": True, "head": True} and r["recUndone"] and r["cageGone"], r)
         # --- I: the Rack tab (1st page): size in ⚙ Settings and in the tab, auto-place, move / swap, take out, undo, double-click, saved in the file
         r = run_js(window, """
             const S = MH.app.S, O = MH.ops, sleep = ms => new Promise(r => setTimeout(r, ms)), sz = () => { const g = O.rackConfig(S.colony); return { racks: g.racks, rows: g.rows, cols: g.cols }; };

@@ -22,7 +22,7 @@ breeding_*.json
 *.exe
 *.dmg
 # ...but keep the Windows installer that packaging/build.py copies to installer/ (must stay AFTER "*.exe": the last matching rule wins)
-!/installer/MouseHub-windows-*-setup.exe
+!/installer/mousePY-windows-*-setup.exe
 .DS_Store
 Thumbs.db
 .vscode/

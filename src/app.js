@@ -1,5 +1,5 @@
 "use strict";
-/* MouseHub UI — cage-centric. One compact row per cage; expand a cage to see/act on its mice. Archive tab = sacrificed list. */
+/* mousePY UI — cage-centric. One compact row per cage; expand a cage to see/act on its mice. Archive tab = sacrificed list. */
 (function (MH) {
   const D = MH.dates, B = MH.breeding, O = MH.ops, F = MH.forms, { h, download, confirmBox } = MH.dom;
   const $ = s => document.querySelector(s);
@@ -331,28 +331,28 @@
       else if (head === "{") {
         const obj = JSON.parse(text);
         if (MH.tracker.isTrackerJson(obj)) { importTrackerFile(obj, file.name); return; }   // your old breeding-tracker .json
-        if (obj.format !== "mousehub") { setStatus("Not a MouseHub file."); return; }
-        if (ctx.fromDrop && MH.files.native()) { setStatus("To edit a MouseHub file use Open… (so MouseHub can lock it for the team)."); return; }
+        if (obj.format !== "mousehub") { setStatus("Not a mousePY file."); return; }
+        if (ctx.fromDrop && MH.files.native()) { setStatus("To edit a mousePY file use Open… (so mousePY can lock it for the team)."); return; }
         colony = obj;
-      } else { setStatus("Unrecognised file type (expected .msj, .xml or MouseHub .json)."); return; }
+      } else { setStatus("Unrecognised file type (expected .msj, .xml or mousePY .json)."); return; }
       const go = () => {
         let carried = 0;
         if (head === "<" && S.colony) { carried = MH.tracker.carryBreeding(S.colony, colony); MH.rack.carry(S.colony, colony); }   // keep your breeding records, rack size and cage places when re-reading an .msj
         loadColony(colony, file.name, ctx); if (carried) setStatus(`${S.fileName} loaded — ${carried} breeding record(s) carried over.`);
       };
       if (!ctx.force && S.colony && (S.dirty || S.colony.source.kind !== "msj" || head === "<"))
-        confirmBox("Replace current data?", `Opening ${file.name} replaces everything currently loaded${S.dirty ? " — including your unsaved changes" : ""}. MouseHub's own .json is the master copy once you start editing here; an old .msj would overwrite those edits${head === "<" ? " (your breeding records are carried over)" : ""}.`, "Replace", go, true);
+        confirmBox("Replace current data?", `Opening ${file.name} replaces everything currently loaded${S.dirty ? " — including your unsaved changes" : ""}. mousePY's own .json is the master copy once you start editing here; an old .msj would overwrite those edits${head === "<" ? " (your breeding records are carried over)" : ""}.`, "Replace", go, true);
       else go();
     } catch (e) { setStatus("Could not open file: " + e.message); }
   }
   function importTrackerFile(obj, name) {
-    if (!S.colony) { setStatus("Open your .msj (or MouseHub .json) first, then open the breeding-tracker .json to attach its records."); return; }
+    if (!S.colony) { setStatus("Open your .msj (or mousePY .json) first, then open the breeding-tracker .json to attach its records."); return; }
     const run = () => {
       const r = MH.tracker.importTrackerJson(S.colony, obj); S.dirty = true; S.tab = "breeding"; $("#main").scrollTop = 0; renderAll();
       setStatus(`Imported ${name}: ${r.moms} moms — ${r.matched} matched a dam in the cages${r.gone ? `, ${r.gone} not found (shown as 🚫 gone)` : ""}.`);
     };
     const had = MH.tracker.meaningfulCount(S.colony);
-    if (had) confirmBox("Replace breeding records?", `${name} replaces the ${had} breeding record(s) currently in MouseHub with the ones in the file (cages and mice are not touched).`, "Replace", run, true); else run();
+    if (had) confirmBox("Replace breeding records?", `${name} replaces the ${had} breeding record(s) currently in mousePY with the ones in the file (cages and mice are not touched).`, "Replace", run, true); else run();
   }
   function saveJson() {
     const name = `mousehub_${D.todayISO()}.json`;

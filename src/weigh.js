@@ -79,7 +79,7 @@
         step.className = "wg-step" + (note ? " ok" : "");
         if (sample) {
           const quiet = sample.frames === 0 && Date.now() - opened > 5000;
-          dbg.textContent = quiet ? "No data from the trackpad yet. Touch it with a finger. If nothing changes, macOS may be blocking it — System Settings ▸ Privacy & Security ▸ Input Monitoring: allow the app that started MouseHub."
+          dbg.textContent = quiet ? "No data from the trackpad yet. Touch it with a finger. If nothing changes, macOS may be blocking it — System Settings ▸ Privacy & Security ▸ Input Monitoring: allow the app that started mousePY."
             : `reading ${(sample.raw * (weigher.opts.factor || 1)).toFixed(1)} g · zero ${s.baseline == null ? "—" : s.baseline.toFixed(1)} g · touches ${sample.touches ?? 0} · frames ${sample.frames ?? 0}`;
         }
       }
