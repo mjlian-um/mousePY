@@ -28,7 +28,7 @@ import sys
 import time
 import uuid
 from datetime import datetime, timezone
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 HEARTBEAT_SECS = 30
 STALE_SECS = 180
@@ -390,8 +390,9 @@ def ensure_available(path, smb_url: str = "", wait: float = 25.0, poll: float = 
     """Make sure the folder of `path` is reachable.  macOS: if it is missing and an smb:// address is configured, ask the OS to mount it
     ('open smb://...') and wait for the folder to appear.  Windows: explain how to reconnect the drive letter."""
     plat = plat or sys.platform
-    p = Path(path)
-    if p.parent.exists():
+    # "win32" means Windows path rules (drive letter, backslashes) even when the code runs on another system (that is how test_storage.py tries the Windows message on a Mac / Linux, where Path would read Q:\Lab\x.json as one odd file name in the current folder)
+    p = PureWindowsPath(str(path)) if plat == "win32" else Path(path)
+    if Path(str(p.parent)).exists():
         return {"ok": True}
     if plat == "darwin" and smb_url:
         (opener or (lambda u: subprocess.run(["open", u], check=False)))(smb_url)

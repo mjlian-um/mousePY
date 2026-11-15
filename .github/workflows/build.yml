@@ -1,6 +1,6 @@
 # Builds mousePY as a normal app for Windows and macOS (no Python needed on the lab computers).
 #   * by hand:   GitHub -> Actions -> "Build apps" -> Run workflow   (the downloads appear as "Artifacts" on that run)
-#   * a release: push a tag that starts with v (git tag v0.7 && git push origin v0.7). The downloads are also attached to a DRAFT release
+#   * a release: push a tag that starts with v (git tag v0.8 && git push origin v0.8). The downloads are also attached to a DRAFT release
 #                that only you can see until you press "Publish release".
 # A Mac app can only be built on a Mac and a Windows app only on Windows, which is why this runs on GitHub's own computers.
 name: Build apps
