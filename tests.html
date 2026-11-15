@@ -340,6 +340,12 @@ fetch("../2026-11.msj").then(r => r.text()).then(async text => {
     eq("timed cage 05 (2 pregnant matings) exports 8 stage events with plug date in each UID", [tev.length, tev.every(x => /-\d{4}-\d{2}-\d{2}-E\d+\.\d@breeding/.test(x))], [8, true]);
   }
 
+  { // ---- the data-file format name: "mousepy" now; files written before the rename say "mousehub" and must still be recognised (not mistaken for a breeding-tracker .json)
+    const M = MH.msj, T = MH.tracker;
+    eq("file format: new files say 'mousepy', old ones ('mousehub') are still this program's files, anything else is not", [M.FORMAT, M.isOwnFormat("mousepy"), M.isOwnFormat("mousehub"), M.isOwnFormat("other"), M.isOwnFormat(undefined)], ["mousepy", true, true, false, false]);
+    eq("file format: a parsed .msj is written as 'mousepy', and neither format is taken for a breeding-tracker file", [col.format, T.isTrackerJson({ format: "mousepy", strains: [{ cages: [] }] }), T.isTrackerJson({ format: "mousehub", strains: [{ cages: [] }] }), T.isTrackerJson({ strains: [{ cages: [] }] })], ["mousepy", false, false, true]);
+  }
+
   { // ---- Export ET: ear tags + genotypes as sticker text
     const L = MH.labels, mk = (tag, genotype) => ({ tag, genotype });
     const cage = { id: "F2_F_10035-00662", short: "662", mice: [mk("1324", "mTmG (Tg/+)"), mk("1322", "Col2a1cre (Tg/+) - mTmG (Tg/+)"), mk("1321", "Col2a1cre (Tg/+) - mTmG (Tg/+)"), mk("1323", "Col2a1cre (Tg/+) - mTmG (Tg/Tg)")] };

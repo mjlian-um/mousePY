@@ -11,7 +11,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-os.environ["MOUSEHUB_HOME"] = tempfile.mkdtemp(prefix="mousehub_home_")
+os.environ["MOUSEPY_HOME"] = tempfile.mkdtemp(prefix="mousepy_home_")
 import storage as st  # noqa: E402
 
 
@@ -24,8 +24,8 @@ def dead_pid() -> int:
 
 class Base(unittest.TestCase):
     def setUp(self):
-        self.dir = Path(tempfile.mkdtemp(prefix="mousehub_share_"))
-        self.f = self.dir / "colony.mousehub.json"
+        self.dir = Path(tempfile.mkdtemp(prefix="mousepy_share_"))
+        self.f = self.dir / "colony.mousepy.json"
         self.f.write_text('{"v":1}', encoding="utf-8")
 
     def tearDown(self):
@@ -78,7 +78,7 @@ class AtomicWrite(Base):
         self.assertEqual(r["sig"]["size"], self.f.stat().st_size)
 
     def test_stale_temp_files_are_cleaned(self):
-        t = self.dir / ".colony.mousehub.json.tmp-deadbeef"
+        t = self.dir / ".colony.mousepy.json.tmp-deadbeef"
         t.write_text("x")
         old = time.time() - 3 * 86400
         os.utime(t, (old, old))
@@ -101,7 +101,7 @@ class Locking(Base):
         a = self.lock("anna", "PC-A")
         a.acquire()
         d = json.loads(a.path.read_text())
-        self.assertEqual((d["user"], d["host"], d["app"]), ("anna", "PC-A", "MouseHub"))
+        self.assertEqual((d["user"], d["host"], d["app"]), ("anna", "PC-A", "mousePY"))
         self.assertTrue(d["since"])
 
     def test_stale_lock_can_be_taken_over_and_the_old_owner_finds_out(self):
@@ -271,6 +271,19 @@ class ConfigTests(unittest.TestCase):
     def test_user_falls_back_to_the_os_user(self):
         self.assertTrue(st.Config(Path(tempfile.mkdtemp()) / "c.json").user)
 
+    def test_the_per_computer_folder_is_called_mousepy(self):
+        """Settings + recovery copies live in a folder named after the program (not the old MouseHub name), on every system; MOUSEPY_HOME still overrides it."""
+        tmp = Path(tempfile.mkdtemp())
+        env = {k: v for k, v in os.environ.items() if k != "MOUSEPY_HOME"}
+        env.update({"APPDATA": str(tmp), "XDG_CONFIG_HOME": str(tmp)})
+        for plat in ("win32", "darwin", "linux"):
+            with mock.patch.dict(os.environ, env, clear=True), mock.patch.object(sys, "platform", plat), mock.patch.object(Path, "home", return_value=tmp):
+                d = st.app_dir()
+            self.assertEqual(d.name, "mousePY", plat)
+            self.assertTrue(str(d).startswith(str(tmp)), plat)          # nothing was created outside the temporary folder
+        with mock.patch.dict(os.environ, {"MOUSEPY_HOME": str(tmp / "elsewhere")}):
+            self.assertEqual(st.app_dir(), tmp / "elsewhere")
+
 
 class NativeDialogFilters(unittest.TestCase):
     """The Open / Save buttons did nothing because the file-type description contained a '/': pywebview rejects it before any dialog appears."""
@@ -295,8 +308,8 @@ class NativeDialogFilters(unittest.TestCase):
         api = app.Api()
         api._pick = lambda kind, **kw: {"ok": True, "path": str(Path(tempfile.gettempdir()) / "colony")}
         self.assertTrue(api.pick_save("x.json")["path"].endswith("colony.json"))
-        api._pick = lambda kind, **kw: {"ok": True, "path": str(Path(tempfile.gettempdir()) / "colony.mousehub.json")}
-        self.assertTrue(api.pick_save("x.json")["path"].endswith("colony.mousehub.json"))
+        api._pick = lambda kind, **kw: {"ok": True, "path": str(Path(tempfile.gettempdir()) / "colony.mousepy.json")}
+        self.assertTrue(api.pick_save("x.json")["path"].endswith("colony.mousepy.json"))
         api._pick = lambda kind, **kw: {"ok": True, "path": None}
         self.assertIsNone(api.pick_save("x.json")["path"])
         api.shutdown()

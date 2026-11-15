@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <!-- mousePY icon for the SMALL sizes (16-48 px: taskbar, title bar, Explorer lists): the same flat mouse as icon.svg, but bigger in its tile, without the whiskers and the long tail,
+       with thicker legs, so it stays readable when it is only a few pixels wide. packaging/make_icon.py uses this one for the small sizes of icon.ico. -->
+  <rect x="24" y="24" width="976" height="976" rx="220" fill="#cfd9e6"/>
+  <rect x="112" y="650" width="800" height="262" rx="58" fill="#fbfcfe" stroke="#a9b7cb" stroke-width="10"/>
+
+  <g transform="translate(-206.75 -223.75) scale(1.25)">
+    <g stroke-linecap="round" fill="none">
+      <path d="M 300 690 C 266 690 244 722 220 736" stroke="#c98d9b" stroke-width="24"/>
+      <path d="M 350 700 V 764 M 702 690 L 716 764" stroke="#2b2b30" stroke-width="34"/>
+    </g>
+    <ellipse cx="352" cy="775" rx="52" ry="15" fill="#f2a6b5"/><ellipse cx="728" cy="776" rx="40" ry="14" fill="#f2a6b5"/>
+    <ellipse cx="500" cy="540" rx="250" ry="180" fill="#2b2b30"/>
+    <path d="M 590 372 C 720 396 830 520 892 610 C 810 640 730 656 640 664 Z" fill="#2b2b30"/>
+    <circle cx="338" cy="606" r="80" fill="#3a3a41"/>
+    <circle cx="628" cy="374" r="54" fill="#222226"/><circle cx="640" cy="384" r="32" fill="#f2a6b5" opacity="0.8"/>
+    <circle cx="700" cy="386" r="64" fill="#2b2b30"/><circle cx="710" cy="396" r="46" fill="#f2a6b5"/>
+    <circle cx="792" cy="520" r="24" fill="#0b0b0e"/><circle cx="800" cy="511" r="7" fill="#fff"/>
+    <circle cx="888" cy="612" r="22" fill="#f2a6b5"/>
+  </g>
+</svg>

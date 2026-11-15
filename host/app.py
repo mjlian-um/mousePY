@@ -24,7 +24,10 @@ HERE = Path(__file__).resolve().parent
 FROZEN = bool(getattr(sys, "frozen", False))                                # True in the packaged app (packaging/build.py), False when run from source
 ROOT = Path(getattr(sys, "_MEIPASS", HERE.parent)) if FROZEN else HERE.parent   # the folder that holds index.html, styles.css and src/
 INDEX = ROOT / "index.html"
-VERSION = "0.3"
+ICON = ROOT / "assets" / "icon.ico"                                              # the window's icon (all sizes in one file; the packaged app ships it too)
+APP_ID = "mousePY.App"                                                           # Windows' name for this program in the taskbar; the installer's shortcuts carry the same one (packaging/installer.iss)
+VERSION = "0.7"
+OWN_FORMAT = re.compile(r'"format"\s*:\s*"(?:mousepy|mousehub)"')                 # the "format" a data file of this program carries ("mousehub" = written before the rename)
 # pywebview only accepts  "Words and spaces (*.ext;*.ext)"  here — any other character in the description (a "/", a "-"...) makes the dialog raise
 # and nothing opens. host/test_storage.py checks these strings against pywebview's own parser.
 TYPES = ("mousePY and MouseJ files (*.json;*.msj;*.xml)", "All files (*.*)")
@@ -44,7 +47,7 @@ class Api:
         self._cfg = storage.Config()
         self._sessions: dict[str, Session] = {}
         self._window = None
-        self._fake_tp = bool(fake_trackpad) or os.environ.get("MOUSEHUB_FAKE_TRACKPAD", "") not in ("", "0")
+        self._fake_tp = bool(fake_trackpad) or os.environ.get("MOUSEPY_FAKE_TRACKPAD", "") not in ("", "0")
         self._tp_obj = trackpad_obj       # created on first use: nothing touches Apple's private multitouch library until a weighing is started
         self._test: dict | None = None  # selftest: answers for the native dialogs (used by selftest.FakeGui, nothing else)
         self._dirty = False             # does the page have unsaved changes? (reported by the page; read by the closing handler)
@@ -154,7 +157,7 @@ class Api:
 
     def pick_save(self, suggested_name):
         d = self._cfg.data.get("last_dir") or ""
-        kw = {"save_filename": suggested_name or "mousehub.json", "file_types": TYPES}
+        kw = {"save_filename": suggested_name or "mousepy.json", "file_types": TYPES}
         if d and Path(d).exists():
             kw["directory"] = d
         r = self._pick("save", **kw)
@@ -190,10 +193,10 @@ class Api:
                 return {"ok": False, "error": "missing", "message": f"{p} does not exist."}
             r = storage.read_file(p)
             text = r["text"]
-            kind = "mousehub" if re.search(r'"format"\s*:\s*"mousehub"', text[:4000]) else ("json" if text.lstrip().startswith("{") else "msj")
+            kind = "mousepy" if OWN_FORMAT.search(text[:4000]) else ("json" if text.lstrip().startswith("{") else "msj")   # (files from before the rename say "mousehub": same thing)
             out = {"ok": True, "path": str(p), "name": p.name, "kind": kind, "text": text, "sig": r["sig"], "user": self._cfg.user, "read_only": False}
             self._remember(p)
-            if kind == "mousehub":
+            if kind == "mousepy":
                 storage.clean_stale_tmp(p.parent)
                 lock = storage.FileLock(p, self._cfg.user)
                 a = lock.acquire(take_over=take_over)
@@ -352,15 +355,34 @@ def show_startup_failure(exc: BaseException, box=None) -> str:
     return text
 
 
+def set_app_id(app_id: str = APP_ID, platform: str = sys.platform) -> bool:
+    """Tell Windows which program this is (before any window exists). Without it Windows works the identity out from the .exe's path, and the taskbar then
+    keeps whatever icon it once stored for that path (a stale icon survived reinstalling). With it, the taskbar button, the pinned icon and the Start-menu /
+    desktop shortcuts (which carry the same id) belong together, and the icon comes from the window and the shortcut. Never an error; False when not applicable."""
+    if platform != "win32":
+        return False
+    try:
+        import ctypes
+        return ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(ctypes.c_wchar_p(app_id)) == 0     # S_OK
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def window_icon() -> str | None:
+    """The .ico for the window (title bar + taskbar, every size in the one file), Windows only and only if it is there."""
+    return str(ICON) if sys.platform == "win32" and ICON.is_file() else None
+
+
 def main():
     ap = argparse.ArgumentParser(description="mousePY desktop app")
     ap.add_argument("--selftest", action="store_true", help="drive the real window + Python storage end to end, then exit")
     ap.add_argument("--debug", action="store_true", help="enable the browser dev tools")
     ap.add_argument("--fake-trackpad", action="store_true", help="debugging on a computer without a Force Touch trackpad: the weighing window gets a simulated one")
     args = ap.parse_args()
+    set_app_id()
     import webview
     if args.selftest:  # never touch the real per-machine settings / recovery copies
-        os.environ["MOUSEHUB_HOME"] = tempfile.mkdtemp(prefix="mousehub_selftest_home_")
+        os.environ["MOUSEPY_HOME"] = tempfile.mkdtemp(prefix="mousepy_selftest_home_")
         # the test window is hidden: Chromium throttles timers of hidden pages (budget-based, so a busy page or a busy computer makes every
         # setTimeout wait for seconds) and the test flows, which sleep between clicks, then run into their time limits ("JS flow did not finish").
         os.environ.setdefault("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", "--disable-background-timer-throttling --disable-renderer-backgrounding --disable-backgrounding-occluded-windows --disable-features=IntensiveWakeUpThrottling")
@@ -368,11 +390,11 @@ def main():
     if args.selftest:
         import selftest
         window = make_window(api, hidden=True)
-        webview.start(selftest.run, (window, api), debug=False)
+        webview.start(selftest.run, (window, api), debug=False, icon=window_icon())
         sys.exit(selftest.EXIT_CODE)
     make_window(api)
     try:
-        webview.start(debug=args.debug)
+        webview.start(debug=args.debug, icon=window_icon())
     except Exception as e:  # noqa: BLE001  - the GUI library itself could not start: say why in plain words, not as a traceback
         try:
             import traceback

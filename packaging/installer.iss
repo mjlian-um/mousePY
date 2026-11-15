@@ -1,5 +1,5 @@
 ; Inno Setup 6 script: the Windows installer wizard (the same kind ilastik ships on Windows).
-; packaging/build.py --package fills in the three values below:  /DAppVersion=0.3  /DSourceDir=<dist\mousePY>  /DOutputDir=<release>  /DOutputName=<file name without .exe>
+; packaging/build.py --package fills in the three values below:  /DAppVersion=0.7  /DSourceDir=<dist\mousePY>  /DOutputDir=<release>  /DOutputName=<file name without .exe>
 #ifndef AppVersion
   #define AppVersion "0.0"
 #endif
@@ -14,7 +14,7 @@
 #endif
 
 [Setup]
-AppId={{6B0C3F6E-5B2E-4C55-9E0A-4D6F0C7D2A11}
+AppId=mousePY
 AppName=mousePY
 AppVersion={#AppVersion}
 AppPublisher=mousePY
@@ -32,9 +32,15 @@ SolidCompression=yes
 WizardStyle=modern
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
-UninstallDisplayIcon={app}\mousePY.exe
-; settings, recovery copies and the data file live outside this folder (%APPDATA%\MouseHub - the old name is kept on purpose - and your share), so an update or an uninstall never touches them
-; AppId stays the same as in the versions called MouseHub, so installing this one over an old one is an update (same folder), not a second program
+SetupIconFile=..\assets\icon.ico
+; the icons shown for the program (Apps list, Start menu, desktop, taskbar) come from this plain .ico file next to the program, not from mousePY.exe: Windows keeps a cache of
+; the icon it once saw for an .exe path, and a stale entry (the old default icon of a build made before the mouse icon existed) survived reinstalling. A file name that was never
+; used before has no stale entry. ChangesAssociations makes Setup tell Explorer at the end that icons changed, so it re-reads them.
+UninstallDisplayIcon={app}\mousePY.ico
+ChangesAssociations=yes
+; settings, recovery copies and the data file live outside this folder (%APPDATA%\mousePY and your share), so an update or an uninstall never touches them
+; AppId is the program's identity for Windows (Apps list, updates): installing a newer setup.exe over an installed mousePY is an update. The versions that were still called
+; MouseHub used a different id, so Windows sees them as another program: uninstall an old MouseHub first (the new setup does not replace it).
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
@@ -44,16 +50,12 @@ Name: "desktopicon"; Description: "Create a &desktop shortcut"; GroupDescription
 
 [Files]
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
-
-[InstallDelete]
-; the app used to be called MouseHub: clear what the old version put down, so an update does not leave a dead second program and shortcuts behind
-Type: files; Name: "{app}\MouseHub.exe"
-Type: files; Name: "{autoprograms}\MouseHub.lnk"
-Type: files; Name: "{autodesktop}\MouseHub.lnk"
+Source: "..\assets\icon.ico"; DestDir: "{app}"; DestName: "mousePY.ico"; Flags: ignoreversion
 
 [Icons]
-Name: "{autoprograms}\mousePY"; Filename: "{app}\mousePY.exe"
-Name: "{autodesktop}\mousePY"; Filename: "{app}\mousePY.exe"; Tasks: desktopicon
+; AppUserModelID = the id the program announces to Windows (APP_ID in host/app.py; host/test_startup.py checks that they are the same), so the taskbar button and these shortcuts belong together
+Name: "{autoprograms}\mousePY"; Filename: "{app}\mousePY.exe"; IconFilename: "{app}\mousePY.ico"; AppUserModelID: "mousePY.App"
+Name: "{autodesktop}\mousePY"; Filename: "{app}\mousePY.exe"; IconFilename: "{app}\mousePY.ico"; AppUserModelID: "mousePY.App"; Tasks: desktopicon
 
 [Run]
 Filename: "{app}\mousePY.exe"; Description: "Start mousePY"; Flags: nowait postinstall skipifsilent

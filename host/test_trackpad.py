@@ -157,13 +157,13 @@ class Fake(unittest.TestCase):
 
 class ApiMethods(unittest.TestCase):
     def setUp(self):
-        self.home = tempfile.mkdtemp(prefix="mousehub_tp_test_")
-        os.environ["MOUSEHUB_HOME"] = self.home
+        self.home = tempfile.mkdtemp(prefix="mousepy_tp_test_")
+        os.environ["MOUSEPY_HOME"] = self.home
         import app
         self.app = app
 
     def tearDown(self):
-        os.environ.pop("MOUSEHUB_HOME", None)
+        os.environ.pop("MOUSEPY_HOME", None)
         shutil.rmtree(self.home, ignore_errors=True)
 
     def test_scale_methods_with_a_simulated_trackpad(self):

@@ -21,13 +21,13 @@ With A, the "app that needs permission" in the troubleshooting table is **mouseP
 1. Open **Terminal** (Spotlight → "Terminal"). Go to the folder; type `cd ` (with a space), drag the mousePY folder from Finder onto the Terminal window, press Return.
 2. Make the launcher runnable (once):
 ```bash
-chmod +x run_mousehub.command
+chmod +x run_mousepy.command
 ```
 3. If the folder came from a ZIP, macOS puts a "downloaded from the internet" mark on it and may later refuse to open the launcher ("cannot be opened because it is from an unidentified developer"). Remove the mark once:
 ```bash
 xattr -dr com.apple.quarantine .
 ```
-4. Double-click **`run_mousehub.command`** in Finder. The **first start takes a minute or two** (it builds a private Python environment in a hidden `.venv` folder and installs *pywebview*); a Terminal window opens and stays open while mousePY runs — leave it. Every later start is instant.
+4. Double-click **`run_mousepy.command`** in Finder. The **first start takes a minute or two** (it builds a private Python environment in a hidden `.venv` folder and installs *pywebview*); a Terminal window opens and stays open while mousePY runs — leave it. Every later start is instant.
    * If macOS asks whether Terminal may access files in *Documents* or on a *network volume*, choose **Allow**.
    * "Python 3 was not found" → install Python from python.org (above), then double-click the launcher again.
 5. In mousePY: **⚙ Settings** → your name and the `smb://server/share` address of the lab drive, then **Open…** the shared file (see `README.md` → *First-time setup*).
@@ -65,7 +65,7 @@ Press Ctrl+C to stop. If it prints `No trackpad scale here: …` or `the trackpa
 ## Troubleshooting
 | What you see | What to do |
 |---|---|
-| No ⚖ buttons anywhere | They only show in the mousePY **window** on a Mac (not in a web browser, not on Windows). Start it with `run_mousehub.command`. |
+| No ⚖ buttons anywhere | They only show in the mousePY **window** on a Mac (not in a web browser, not on Windows). Start it with `run_mousepy.command`. |
 | *"The trackpad scale is not available"* + a reason | `No trackpad was found on this Mac` → a Mac mini/iMac has none: plug in a Magic Trackpad. `Could not load Apple's MultitouchSupport…` → a macOS update may have changed Apple's private library; send a screenshot to the maintainer. |
 | *"No data from the trackpad yet"* in the weighing window | macOS may be blocking it: **System Settings → Privacy & Security → Input Monitoring** → allow **Terminal** (the app that started mousePY), then quit mousePY and start it again. |
 | Number stays at 0 when the mouse is on | The pad only reports while a **finger touches it** — keep one finger resting on the pad the whole time. A load under 3 g is ignored. |
@@ -74,6 +74,6 @@ Press Ctrl+C to stop. If it prints `No trackpad scale here: …` or `the trackpa
 | Weights recorded as "simulated" | Someone started it with `--fake-trackpad`; those are test values, delete them. |
 
 ## Updating mousePY later
-Copy the new files over the old folder (or `git pull`); the hidden `.venv` stays, so it starts instantly. In a brand-new folder the first start simply builds `.venv` again. Your settings and recovery copies live in `~/Library/Application Support/MouseHub`, not in the folder.
+Copy the new files over the old folder (or `git pull`); the hidden `.venv` stays, so it starts instantly. In a brand-new folder the first start simply builds `.venv` again. Your settings and recovery copies live in `~/Library/Application Support/mousePY`, not in the folder.
 
 *Status: the real trackpad reading has so far only been tested with Apple's library stood in for and with a simulated trackpad. The first real Mac run is the test — please send what step 3 prints.*

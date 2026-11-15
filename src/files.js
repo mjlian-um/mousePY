@@ -73,7 +73,7 @@
   }
   async function saveAs() {
     if (!native() || !S().colony) return;
-    const cur = S().path ? base(S().path) : (S().fileName || "colony").replace(/\.(msj|xml|json)$/i, "") + ".mousehub.json";
+    const cur = S().path ? base(S().path) : (S().fileName || "colony").replace(/\.(msj|xml|json)$/i, "") + ".mousepy.json";
     const pk = await A().pick_save(cur);
     if (!pk.ok) return msgBox("Cannot show the Save dialog", pk.message || pk.error);
     const p = pk.path; if (!p) return;   // cancelled
@@ -161,7 +161,7 @@
     const rec = await A().recovery(r.key); let ctx = { force: true, path: null, dirty: true };
     if (rec.path) {
       const o = await A().open_path(rec.path);
-      if (o.ok && o.kind === "mousehub") {
+      if (o.ok && o.kind === "mousepy") {
         if (rec.base_sig && o.sig.sha256 === rec.base_sig.sha256) ctx = { force: true, path: o.path, readOnly: o.read_only, holder: o.holder, dirty: !o.read_only, sig: o.sig };
         else { await A().close_file(); say("The file on the drive changed after this copy was made — use Save as… to keep both versions."); }
       }

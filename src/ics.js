@@ -18,7 +18,7 @@
     return ["BEGIN:VEVENT", `UID:${uid}`, `DTSTAMP:${icsDate(todayISO())}T000000Z`, `DTSTART;VALUE=DATE:${icsDate(iso)}`, `DTEND;VALUE=DATE:${icsDate(addDays(iso, 1))}`,
       `SUMMARY:${esc(summary)}`, desc ? `DESCRIPTION:${esc(desc)}` : "", "END:VEVENT"].filter(Boolean).map(fold).join("\r\n");
   }
-  const wrap = events => ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//MouseHub//Breeding//EN", "CALSCALE:GREGORIAN", ...events, "END:VCALENDAR"].join("\r\n");
+  const wrap = events => ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//mousePY//Breeding//EN", "CALSCALE:GREGORIAN", ...events, "END:VCALENDAR"].join("\r\n");
 
   /* entry = roster entry (see tracker.roster); sel = Set of types to include, or null for all */
   function momTypes(e) {

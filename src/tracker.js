@@ -296,7 +296,7 @@
   }
 
   /* ---------- import a breeding-tracker .json (cage id + ear tag -> dam uid) ---------- */
-  const isTrackerJson = o => !!o && o.format !== "mousehub" && Array.isArray(o.strains) && o.strains.every(s => Array.isArray(s.cages));
+  const isTrackerJson = o => !!o && !MH.msj.isOwnFormat(o.format) && Array.isArray(o.strains) && o.strains.every(s => Array.isArray(s.cages));
   function importTrackerJson(colony, obj) {
     const br = { weekOf: obj.weekOf || "", strains: {}, cages: {}, dams: {} }, infos = damInfos(colony);
     let moms = 0, matched = 0, moved = 0;

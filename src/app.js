@@ -12,7 +12,7 @@
   const TYPE_ORDER = Object.fromEntries(TYPES.map((t, i) => [t.key, i]));
   const S = { colony: null, fileName: "", path: null, readOnly: false, holder: null, lockLost: false, tab: "cages", q: "", types: new Set(), strain: null, open: new Set(), shut: new Set(), sel: new Set(), asel: new Set(), alimit: 200, dirty: false, upcoming: true };
   /* the Cages page's "Next 21 days" panel can be switched off; remembered per computer (settings file in the desktop app, localStorage in a browser) */
-  const UP_KEY = "mousehub.upcoming";
+  const UP_KEY = "mousepy.upcoming";
   try { if (localStorage.getItem(UP_KEY) === "0") S.upcoming = false; } catch (e) { /* storage may be unavailable */ }
   function setUpcoming(on, persist = true) {
     S.upcoming = !!on;
@@ -127,11 +127,14 @@
       side.append(tw);
     }
     side.append(h("h2", { class: "sec" }, "Mouseline"));
-    const total = cageTab ? col.cages.filter(c => passes(c, true)).length : col.archive.length;
+    /* the same list on every page; the number is what the page counts: cages (Cages, Rack), breeding dams (Breeding), sacrificed mice (Archive) */
+    const lines = S.tab === "breeding" ? MH.breedingUI.lines() : null;
+    const total = lines ? lines.total : cageTab ? col.cages.filter(c => passes(c, true)).length : col.archive.length;
+    const rows = lines ? lines.rows : [...col.strains].sort((a, b) => a.name.localeCompare(b.name)).map(s => ({ name: s.name, n: cageTab ? col.cages.filter(c => c.strain === s.name && passes(c, true)).length : col.archive.filter(e => e.strain === s.name).length }));
     side.append(h("div", { class: "strain-item" + (!S.strain ? " on" : ""), onclick: () => { S.strain = null; renderAll(); } }, h("span", null, "All mouselines"), h("span", { class: "n" }, total)));
-    [...col.strains].sort((a, b) => a.name.localeCompare(b.name)).forEach(s => {
-      const n = cageTab ? col.cages.filter(c => c.strain === s.name && passes(c, true)).length : col.archive.filter(e => e.strain === s.name).length;
-      side.append(h("div", { class: "strain-item" + (S.strain === s.name ? " on" : ""), onclick: () => { S.strain = S.strain === s.name ? null : s.name; renderAll(); } }, h("span", null, S.tab === "rack" ? MH.rack.strainDot(s.name) : null, s.name), h("span", { class: "n" }, n)));
+    rows.forEach(r => {
+      side.append(h("div", { class: "strain-item" + (S.strain === r.name ? " on" : "") + (lines && !r.n ? " zero" : ""), title: lines ? (r.n ? `${r.n} breeding mom${r.n > 1 ? "s" : ""}` : "no breeding cage") : "", onclick: () => { S.strain = S.strain === r.name ? null : r.name; renderAll(); } },
+        h("span", null, S.tab === "rack" ? MH.rack.strainDot(r.name) : null, r.name), h("span", { class: "n" }, r.n)));
     });
     side.append(h("button", { class: "mini wide-btn", onclick: () => F.newStrain(S, after) }, "+ New mouseline"));
   }
@@ -271,9 +274,9 @@
     if (S.tab === "archive") renderArchive(main); else if (S.tab === "breeding") MH.breedingUI.renderMain(main); else if (S.tab === "rack") MH.rack.renderMain(main); else renderCages(main);
     main.scrollTop = keep;
   }
-  function rerenderBreeding() {   // main + calendar, keeping both scroll positions
-    const m = $("#main"), r = $("#right"), sm = m.scrollTop, sr = r.scrollTop; m.innerHTML = ""; r.innerHTML = "";
-    MH.breedingUI.renderMain(m); MH.breedingUI.renderRight(r); m.scrollTop = sm; r.scrollTop = sr;
+  function rerenderBreeding() {   // mouseline list (its counts change when a record is hidden / removed / added) + main + calendar, keeping all three scroll positions
+    const m = $("#main"), r = $("#right"), s = $("#side"), sm = m.scrollTop, sr = r.scrollTop, ss = s.scrollTop; m.innerHTML = ""; r.innerHTML = "";
+    renderSide(); MH.breedingUI.renderMain(m); MH.breedingUI.renderRight(r); m.scrollTop = sm; r.scrollTop = sr; s.scrollTop = ss;
   }
   function markDirty() {
     if (S.readOnly) { setStatus("🔒 Read-only: this change will not be saved. Use Save as… to keep your own copy."); return; }
@@ -314,9 +317,10 @@
   function redo() { if (!S.colony) return; const l = O.history.redo(S.colony); if (l) { S.dirty = true; S.sel.clear(); renderAll(); setStatus(`Redid: ${l}`); } }
 
   /* ---------- files ---------- */
-  /* ctx (desktop app): {path, kind:"mousehub"|"msj", readOnly, holder, dirty}. An imported .msj never gets a path: its first Save asks where to put the shared file. */
+  /* ctx (desktop app): {path, kind:"mousepy"|"msj", readOnly, holder, dirty}. An imported .msj never gets a path: its first Save asks where to put the shared file. */
   function loadColony(colony, name, ctx = {}) {
     O.ensureArchiveUids(colony); O.history.reset();
+    if (MH.msj.isOwnFormat(colony.format)) colony.format = MH.msj.FORMAT;   // a file from before the rename says "mousehub": it is written as "mousepy" the next time it is saved
     S.colony = colony; S.fileName = name; S.strain = null; S.q = ""; $("#q").value = ""; S.types.clear(); S.open.clear(); S.shut.clear(); S.sel.clear(); S.asel.clear(); S.alimit = 200; MH.info.reset(); MH.rack.reset();
     S.path = ctx.kind === "msj" ? null : (ctx.path || null); S.readOnly = !!ctx.readOnly; S.holder = ctx.holder || null; S.lockLost = false; MH.readOnly = S.readOnly;
     S.dirty = !!ctx.dirty && !S.readOnly; document.body.classList.toggle("ro", S.readOnly);
@@ -331,7 +335,7 @@
       else if (head === "{") {
         const obj = JSON.parse(text);
         if (MH.tracker.isTrackerJson(obj)) { importTrackerFile(obj, file.name); return; }   // your old breeding-tracker .json
-        if (obj.format !== "mousehub") { setStatus("Not a mousePY file."); return; }
+        if (!MH.msj.isOwnFormat(obj.format)) { setStatus("Not a mousePY file."); return; }
         if (ctx.fromDrop && MH.files.native()) { setStatus("To edit a mousePY file use Open… (so mousePY can lock it for the team)."); return; }
         colony = obj;
       } else { setStatus("Unrecognised file type (expected .msj, .xml or mousePY .json)."); return; }
@@ -355,7 +359,7 @@
     if (had) confirmBox("Replace breeding records?", `${name} replaces the ${had} breeding record(s) currently in mousePY with the ones in the file (cages and mice are not touched).`, "Replace", run, true); else run();
   }
   function saveJson() {
-    const name = `mousehub_${D.todayISO()}.json`;
+    const name = `mousepy_${D.todayISO()}.json`;
     download(name, JSON.stringify(S.colony, null, 1), "application/json"); S.dirty = false; renderHeader(); setStatus(`Saved ${name} (check your Downloads folder).`);
   }
   const csvCell = v => { const s = String(v ?? ""); return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };

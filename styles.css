@@ -37,7 +37,9 @@ input[type=search]{font:inherit;color:inherit;background:var(--panel);border:1px
 
 header{flex:0 0 auto;background:var(--panel);border-bottom:1px solid var(--line);padding:8px 14px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
 header h1{font-size:16px;margin:0 8px 0 0}
-header h1 small{font-size:11px;font-weight:400;color:var(--muted);margin-left:2px;cursor:default}
+header h1{display:flex;align-items:center;gap:6px}
+header h1 .logo{width:28px;height:28px;flex:0 0 auto}
+header h1 small{font-size:11px;font-weight:400;color:var(--muted);cursor:default}
 #status{flex:1;min-width:200px;font-size:12px;color:var(--muted)}
 
 .layout{flex:1;display:grid;grid-template-columns:220px minmax(0,1fr) 300px;min-height:0}
@@ -55,6 +57,7 @@ h2.sec{font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:var(--
 .strain-item{display:flex;justify-content:space-between;gap:6px;padding:4px 8px;border-radius:6px;cursor:pointer}
 .strain-item:hover{background:var(--hover)} .strain-item.on{background:var(--chip);font-weight:600}
 .strain-item .n{color:var(--muted);font-variant-numeric:tabular-nums}
+.strain-item.zero:not(.on){opacity:.55}   /* Breeding page: a mouseline with no breeding cage (kept in the list so its notes stay reachable) */
 
 .empty{border:2px dashed var(--line);border-radius:12px;padding:46px 20px;text-align:center;color:var(--muted);margin-top:40px}
 .empty b{color:var(--ink)}

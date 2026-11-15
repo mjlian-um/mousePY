@@ -304,7 +304,7 @@ class FakeTrackpad(Trackpad):
 
 
 def make_trackpad(fake: bool = False) -> Trackpad:
-    """The real trackpad on a Mac; a hand-driven fake when asked for (--fake-trackpad or MOUSEHUB_FAKE_TRACKPAD=1)."""
+    """The real trackpad on a Mac; a hand-driven fake when asked for (--fake-trackpad or MOUSEPY_FAKE_TRACKPAD=1)."""
     if fake:
         return FakeTrackpad()
     return MacTrackpad()

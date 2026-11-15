@@ -36,7 +36,7 @@ def main():
     if not root.is_dir():
         print(f"FAIL  {root} is not reachable. (Mac: click your smb:// link first. Windows: open the drive once in File Explorer.)")
         sys.exit(1)
-    work = root / f".mousehub_check_{uuid.uuid4().hex[:8]}"
+    work = root / f".mousepy_check_{uuid.uuid4().hex[:8]}"
     work.mkdir()
     results = []
 
@@ -111,7 +111,7 @@ def main():
         rec("PASS" if stale else "FAIL", "a stale lock can be taken over and the previous owner notices")
 
         # 7. names: spaces / accents in file names (lab files are often named by people)
-        odd = work / "Mäuse Kolonie 2026-11.mousehub.json"
+        odd = work / "Mäuse Kolonie 2026-11.mousepy.json"
         try:
             storage.atomic_write(odd, "é".encode("utf-8"))
             rec("PASS" if odd.read_bytes() == "é".encode("utf-8") else "FAIL", "spaces and accents in file names")

@@ -1,10 +1,14 @@
-# Private Python environment built by run_mousehub.bat / run_mousehub.command
+# Private Python environment built by run_mousepy.bat / run_mousepy.command
 .venv/
 __pycache__/
 *.pyc
 
 # Colony DATA must never go to GitHub: it lives on the team drive, not in the code
 *.msj
+*.mousepy.json
+*.mousepy.json.*
+*.mousepy.lock
+# (the endings used before the rename: old data files must stay out of git too)
 *.mousehub.json
 *.mousehub.json.*
 *.mousehub.lock
@@ -22,7 +26,7 @@ breeding_*.json
 *.exe
 *.dmg
 # ...but keep the Windows installer that packaging/build.py copies to installer/ (must stay AFTER "*.exe": the last matching rule wins)
-!/installer/mousePY-windows-*-setup.exe
+!/installer/mousePY-*-windows-*-setup.exe
 .DS_Store
 Thumbs.db
 .vscode/

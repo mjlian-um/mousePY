@@ -39,17 +39,17 @@ LOCK_SUFFIX = ".lock"
 
 # ---------------------------------------------------------------- app folder + per-machine config
 def app_dir() -> Path:
-    """Per-machine folder for config + local working copies (NOT on the shared drive). MOUSEHUB_HOME overrides (tests).
-    The folder keeps its old name "MouseHub" on purpose: the app was renamed mousePY, but renaming this folder would strand everybody's settings and unsaved-work copies."""
-    env = os.environ.get("MOUSEHUB_HOME")
+    """Per-machine folder for config + local working copies (NOT on the shared drive). MOUSEPY_HOME overrides (tests).
+    (Before the app was renamed it was called MouseHub; nothing is moved over from that folder.)"""
+    env = os.environ.get("MOUSEPY_HOME")
     if env:
         d = Path(env)
     elif sys.platform == "win32":
-        d = Path(os.environ.get("APPDATA", str(Path.home()))) / "MouseHub"
+        d = Path(os.environ.get("APPDATA", str(Path.home()))) / "mousePY"
     elif sys.platform == "darwin":
-        d = Path.home() / "Library" / "Application Support" / "MouseHub"
+        d = Path.home() / "Library" / "Application Support" / "mousePY"
     else:
-        d = Path(os.environ.get("XDG_CONFIG_HOME", str(Path.home() / ".config"))) / "MouseHub"
+        d = Path(os.environ.get("XDG_CONFIG_HOME", str(Path.home() / ".config"))) / "mousePY"
     d.mkdir(parents=True, exist_ok=True)
     return d
 
@@ -195,7 +195,7 @@ class FileLock:
         self._clock = clock
 
     def _payload(self) -> bytes:
-        return json.dumps({"token": self.token, "user": self.user, "host": self.host, "pid": self.pid, "app": "MouseHub",
+        return json.dumps({"token": self.token, "user": self.user, "host": self.host, "pid": self.pid, "app": "mousePY",
                            "since": datetime.now(timezone.utc).isoformat(timespec="seconds")}).encode("utf-8")
 
     def read_holder(self) -> dict | None:

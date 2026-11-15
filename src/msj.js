@@ -5,7 +5,7 @@
    return a flat, cage-centric "colony" object that the rest of the app (and the .json save file) uses.
 
    Colony shape:
-     { format:"mousehub", version:1, source:{...}, settings?:{...},
+     { format:"mousepy" (older files say "mousehub": still read), version:1, source:{...}, settings?:{...},
        strains:[{name,notes,dateCreated}],
        cages:[{id,short,prefix,type,starred,strain,dateCreated,notes,
                mice:[{uid,tag,sex:"F|M|U",dob,genotype,fur,strain,notes,motherTag,fatherTag,motherUid,fatherUid (family tree),isPregnant,isNewlyWeaned,
@@ -121,7 +121,7 @@
     }
 
     return {
-      format: "mousehub", version: 1,
+      format: FORMAT, version: 1,
       source: { kind: "msj", file: fileName || "", importedAt: new Date().toISOString(),
                 lastModified: field(root, "lastModified"), lastModifiedUser: field(root, "lastModifiedUser") },
       strains, cages, archive,
@@ -134,5 +134,6 @@
     return { strains: col.strains.length, cages: col.cages.length, mice, litters, archive: col.archive.length };
   }
 
-  MH.msj = { parseMsj, colonyStats, cageType, cagePrefix, shortCage, cageFields };
+  const FORMAT = "mousepy", isOwnFormat = f => f === FORMAT || f === "mousehub";   // "mousehub" = data files written before the program was renamed: still opened (and saved as "mousepy" from then on)
+  MH.msj = { parseMsj, colonyStats, cageType, cagePrefix, shortCage, cageFields, FORMAT, isOwnFormat };
 })(window.MH = window.MH || {});

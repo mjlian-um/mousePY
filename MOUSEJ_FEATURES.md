@@ -1,4 +1,4 @@
-# MouseJ → MouseHub feature parity
+# MouseJ → mousePY feature parity
 
 Source: static inspection of the installed **MouseJ 1.0.7.1** (`C:\Program Files (x86)\MouseJ`, built 2016, .NET WinForms) —
 type/method names via reflection-only load (nothing executed), UI captions from its string tables, and numeric thresholds from your own
@@ -14,7 +14,7 @@ mating records (date, partners, plug), weight records (date, weight), injection 
 Litter: DOB, count, mother, father, notes.
 
 ## File
-| MouseJ | MouseHub |
+| MouseJ | mousePY |
 |---|---|
 | New / Open / Open Recent / Save / Save As `.msj` | ✅ Open `.msj`/`.json`, Save `.json` · ⏳ recent files, `.msj` export |
 | Export to Excel (`.xlsx`, configurable columns, active + sacrificed sheets) | ⏳ (CSV first; `.xlsx` needs a library) |
@@ -24,7 +24,7 @@ Litter: DOB, count, mother, father, notes.
 | Check for updates (mousej.org) | ❌ |
 
 ## Mouseline / cage / mouse actions
-| MouseJ | MouseHub |
+| MouseJ | mousePY |
 |---|---|
 | New / delete mouseline (deletes all its cages & mice) | ✅ |
 | New cage (ID must be unique), edit cage (ID, mouseline, notes; rename onto existing ID offers **merge**), delete cage | ✅ |
@@ -47,7 +47,7 @@ Litter: DOB, count, mother, father, notes.
 | Mother / father links, mouse detail window | ✅ columns · ⏳ clickable links |
 
 ## Views / flags / reminders
-| MouseJ | MouseHub |
+| MouseJ | mousePY |
 |---|---|
 | Panels for colony / mouseline / cage / mouse, sort by ID / date / count / genotype / age… | ✅ compact cage list · ⏳ more sort options |
 | Icons: weanling, post-weanling, **overcrowded**, delivery, plug, pregnancy, recent mating, **breeding cage**, **male fight**, **infertile**, injection colors | ✅ overcrowded, litter/weanling, male-fight and "male in cage" chips · ⏳ infertile / delivery / plug icons, injection colors |
@@ -68,10 +68,10 @@ Note: your breeding tracker treats a male as "adult/stud-capable" at **42 d**, M
 - New Pups clears the mother's pregnant flag.
 - Overcrowded = adults > max adults, or adults > max-with-pups while a litter is present, or litters > max litters; "adults" = mice not flagged newly weaned.
 - Mouseline change on move updates the mouse's mouseline.
-- Source of truth: once you add/sac/delete here, **MouseHub's file is the master**; re-opening an old `.msj` would overwrite your edits (it will ask).
+- Source of truth: once you add/sac/delete here, **mousePY's file is the master**; re-opening an old `.msj` would overwrite your edits (it will ask).
 
 ## Breeding tracker (`breeding-tracker.html`) — Breeding tab
-| Your tracker | MouseHub |
+| Your tracker | mousePY |
 |---|---|
 | Strain sections, dam cards, ★ follow / plug-f/u buttons in the corner, **Stage row (no plug/preg · plug+ · preg · kids+)** above the weights with the preg / kids colours, notes, folding, Summaries / Follow-ups views | ✅ |
 | Regular breeding: male set-up, plug date (+ unsure), pregnancy status, pups / DOB / counts, E12.5 · target DOB · wean P21 | ✅ |

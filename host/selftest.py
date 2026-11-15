@@ -15,7 +15,7 @@ import storage
 
 EXIT_CODE = 1
 HERE = Path(__file__).resolve().parent
-MSJ = Path(os.environ.get("MOUSEHUB_TEST_MSJ") or HERE.parent.parent / "2026-11.msj")   # your real file (read only); the test saves its own copies in a temp folder
+MSJ = Path(os.environ.get("MOUSEPY_TEST_MSJ") or HERE.parent.parent / "2026-11.msj")   # your real file (read only); the test saves its own copies in a temp folder
 
 
 def msj_cage_count() -> int:
@@ -65,10 +65,10 @@ def run(window, api):
 
     def check(name, cond, detail=""):
         results.append((name, bool(cond), "" if cond else f"  <-- {detail}"))
-        if os.environ.get("MOUSEHUB_SELFTEST_VERBOSE"):   # progress while it runs (a stuck step is then easy to find)
+        if os.environ.get("MOUSEPY_SELFTEST_VERBOSE"):   # progress while it runs (a stuck step is then easy to find)
             print(("PASS  " if cond else "FAIL  ") + name + ("" if cond else f"  <-- {detail}"), flush=True)
 
-    tmp = Path(tempfile.mkdtemp(prefix="mousehub_selftest_"))
+    tmp = Path(tempfile.mkdtemp(prefix="mousepy_selftest_"))
     share = tmp / "share"
     share.mkdir()
     try:
@@ -80,7 +80,7 @@ def run(window, api):
             results.append(("SKIPPED: 2026-11.msj not found next to the project", True, ""))
             raise SystemExit
 
-        f1, f2, exp = share / "colony.mousehub.json", share / "second.mousehub.json", tmp / "export.csv"
+        f1, f2, exp = share / "colony.mousepy.json", share / "second.mousepy.json", tmp / "export.csv"
         fake = FakeGui(window.gui, api)
         window.gui = fake
         g = type(api).pick_open.__globals__   # the module namespace Api runs in (it is "__main__" when started as  python host/app.py)
@@ -125,11 +125,11 @@ def run(window, api):
         check("the banner warned 'Not saved yet' before, and is gone after Save", "Not saved yet" in r["bannerBefore"] and "Not saved yet" not in r["banner"] and not r["overlay"], r)
         check("Save on an imported .msj asks where, writes the file, takes the lock", f1.exists() and Path(str(f1) + ".lock").exists() and r["path"] == str(f1) and r["dirty2"] is False, r)
         saved = json.loads(f1.read_text(encoding="utf-8"))
-        check("saved file is mousePY JSON (format \"mousehub\", kept so old files still open) with who/when stamped in", saved["format"] == "mousehub" and saved["meta"]["revision"] == 1 and saved["meta"]["savedBy"], saved.get("meta"))
+        check("saved file is mousePY JSON (format \"mousepy\") with who/when stamped in", saved["format"] == "mousepy" and saved["meta"]["revision"] == 1 and saved["meta"]["savedBy"], saved.get("meta"))
         check("the added mouse is in the saved file", any(m["tag"] == "ST1" for c in saved["cages"] for m in c["mice"]))
         check("banner shows the path and that you hold the file", str(f1) in r["banner"] and "you hold the file" in r["banner"], r["banner"])
         lock = json.loads(Path(str(f1) + ".lock").read_text())
-        check("lock file names you and this computer", lock["user"] == api._cfg.user and lock["app"] == "MouseHub", lock)
+        check("lock file names you and this computer", lock["user"] == api._cfg.user and lock["app"] == "mousePY", lock)
 
         # --- B: second edit + plain Save in place (no dialog), revision increments, nothing left behind
         r = run_js(window, """
@@ -175,12 +175,12 @@ def run(window, api):
             const ov = document.querySelector('.overlay h3'); R.title = ov && ov.textContent; R.dirty = S.dirty;""")
         check("changed-on-drive save is refused with a conflict dialog", r["title"] == "The file changed on the drive" and r["dirty"] is True and "TEAMMATE" in f2.read_text(encoding="utf-8"), r)
         run_js(window, "[...document.querySelectorAll('.overlay button')].find(b => b.textContent.startsWith('Overwrite')).click(); await new Promise(r => setTimeout(r, 800));")
-        bak = list((share / "backups").glob("second.mousehub_*.json"))
+        bak = list((share / "backups").glob("second.mousepy_*.json"))
         check("overwrite works and the teammate's version is kept in backups/", "TEAMMATE" not in f2.read_text(encoding="utf-8") and any("TEAMMATE" in b.read_text(encoding="utf-8") for b in bak), bak)
 
         # --- E: lock taken over while we were away -> next poll flips to read-only and offers Save as copy
         sess = api._sessions[str(f2)]
-        storage.atomic_write(Path(str(f2) + ".lock"), json.dumps({"token": "someone-else", "user": "Cara", "host": "LAB-PC-3", "pid": 1, "app": "MouseHub", "since": "2026-11-06T12:00:00+00:00"}).encode())
+        storage.atomic_write(Path(str(f2) + ".lock"), json.dumps({"token": "someone-else", "user": "Cara", "host": "LAB-PC-3", "pid": 1, "app": "mousePY", "since": "2026-11-06T12:00:00+00:00"}).encode())
         if not sess.lock.heartbeat():
             sess.lost = True
         r = run_js(window, "await MH.files.poll(); const S = MH.app.S; R.ro = S.readOnly; R.lost = S.lockLost; R.banner = document.getElementById('banner').innerText; R.saveDisabled = document.getElementById('btnSave').disabled;")
@@ -419,7 +419,8 @@ def run(window, api):
             const tab = t => { document.querySelector('.tabs button[data-tab=' + t + ']').click(); return sleep(400); };
             R.tabs = [...document.querySelectorAll('.tabs button')].map(b => b.dataset.tab);
             const av = document.getElementById('appVer');
-            R.ver = { text: av.textContent, shown: !av.hidden, tip: av.title, h1: document.querySelector('header h1').textContent.replace(/\\s+/g, ' ').trim(), doc: document.title };
+            const logo = document.querySelector('header h1 img.logo');
+            R.ver = { text: av.textContent, shown: !av.hidden, tip: av.title, h1: document.querySelector('header h1').textContent.replace(/\\s+/g, ' ').trim(), doc: document.title, logo: !!logo && logo.complete && logo.naturalWidth > 0 };
             await tab('cages');
             R.on = { shown: shown(), cols: ncols(), panel: !!document.querySelector('#right .up-hd'), btn: document.getElementById('btnUp').classList.contains('on') };
             document.getElementById('btnUp').click(); await sleep(500);
@@ -438,8 +439,8 @@ def run(window, api):
             const copy = [...ov.querySelectorAll('button')].find(b => b.textContent === 'Copy'); copy.click(); await sleep(400); R.copied = copy.textContent;""", timeout=90)
         check("page order is Rack, Cages, Breeding, Archive (Cages is still the page that opens first)", r["tabs"] == ["rack", "cages", "breeding", "archive"], r["tabs"])
         ver = g["VERSION"]
-        check("the app is called mousePY: the header shows the name with the version beside it (tooltip names version and system), the page title says mousePY and the window title carries name + version",
-              r["ver"]["text"] == "v" + ver and r["ver"]["shown"] and ver in r["ver"]["tip"] and r["ver"]["h1"] == "🐭 mousePY v" + ver and r["ver"]["doc"] == "mousePY" and window.title == "mousePY " + ver, (r["ver"], window.title))
+        check("the app is called mousePY: the header shows the mouse-on-a-trackpad logo (loaded) and the name with the version beside it (tooltip names version and system), the page title says mousePY and the window title carries name + version",
+              r["ver"]["text"] == "v" + ver and r["ver"]["shown"] and ver in r["ver"]["tip"] and r["ver"]["h1"] == "mousePY v" + ver and r["ver"]["doc"] == "mousePY" and r["ver"]["logo"] and window.title == "mousePY " + ver, (r["ver"], window.title))
         check("Cages page: the ‘Next 21 days’ panel is on by default and the 📅 button switches it off (cages use the full width) and on again; its own Hide ✕ does the same; other pages keep their right-hand panel",
               r["on"] == {"shown": True, "cols": 3, "panel": True, "btn": True} and r["off"] == {"shown": False, "cols": 2, "btn": False, "s": False} and r["breeding"] and r["archive"] and r["stillOff"] and r["backOn"] == {"shown": True, "cols": 3} and r["hid"] and r["final"], r)
         check("the choice is stored in this computer's settings file (off -> false, on -> true)", r["cfgOff"] is False and r["cfgOn"] is True and api._cfg.data["show_upcoming"] is True, (r["cfgOff"], r["cfgOn"], api._cfg.data.get("show_upcoming")))
@@ -482,6 +483,47 @@ def run(window, api):
         check("Wean window: a NEW cage whose number starts with F for male pups is flagged (⚠ … female cage); M_ for males is not", "⚠" in r["noteWrong"] and "female cage" in r["noteWrong"] and "⚠" not in r["noteRight"] and r["noteRight"].startswith("New cage"), (r["noteWrong"], r["noteRight"]))
         check("after the wean the dam's card no longer shows pups (section, DOB, numbers, wean date all gone) and the pups are in the new cage", r["status"].startswith("Weaned") and r["newCage"] == r["count"] and r["after"] == {"section": False, "head": False} and r["rec"] == ["", "", False], r)
         check("Ctrl+Z on the wean: the litter is back in the cage, the new cage is gone, and the card shows the pups again", r["undone"] == {"section": True, "head": True} and r["recUndone"] and r["cageGone"], r)
+        # --- Q: the Breeding page has the same three columns as the Cages page: mouseline list (left) · breeding cards (middle) · calendar (right); picking a mouseline shows only its cards
+        r = run_js(window, """
+            const S = MH.app.S, T = MH.tracker, sleep = ms => new Promise(r => setTimeout(r, ms)), q = document.getElementById('q');
+            S.strain = null; S.q = ''; q.value = ''; document.querySelector('.tabs button[data-tab=breeding]').click(); await sleep(500);
+            const rows = () => [...document.querySelectorAll('#side .strain-item')].map(d => ({ name: d.firstChild.textContent, n: +d.querySelector('.n').textContent, on: d.classList.contains('on'), zero: d.classList.contains('zero'), el: d }));
+            const cardsBy = () => { const o = {}; document.querySelectorAll('#main .strain').forEach(s => { o[s.querySelector('h2').textContent] = s.querySelectorAll('.card').length; }); return o; };
+            const sm = () => T.ensureBreeding(S.colony).strains, folded = n => !!(sm()[n] || {}).collapsed;
+            const btn = t => [...document.querySelectorAll('#main .grp-view button')].find(b => b.textContent === t);
+            R.cols = getComputedStyle(document.querySelector('.layout')).gridTemplateColumns.split(' ').length;
+            R.side = { display: getComputedStyle(document.getElementById('side')).display, head: document.querySelector('#side h2.sec').textContent, newBtn: !!document.querySelector('#side .wide-btn'), cal: !!document.querySelector('#right .cal') };
+            const r0 = rows(), all = r0[0], lines = r0.slice(1), by = cardsBy(), total = Object.values(by).reduce((a, x) => a + x, 0);
+            R.all = { name: all.name, on: all.on, n: all.n, sum: lines.reduce((a, x) => a + x.n, 0), cards: total, roster: T.roster(S.colony).length, sorted: lines.every((x, i) => !i || lines[i - 1].name.localeCompare(x.name) <= 0) };
+            R.same = Object.keys(by).every(n => lines.some(x => x.name === n && x.n === by[n])) && lines.filter(x => !(x.name in by)).every(x => x.n === 0);   // a mouseline without any cage is listed too (dimmed) but has no section in the "all" view
+            R.zero = lines.every(x => x.zero === (x.n === 0));
+            const pick = lines.find(x => x.n > 0), other = lines.find(x => x.name !== pick.name && x.n > 0); R.pick = pick.name; R.hasOther = !!other;
+            const otherFolded = other ? folded(other.name) : null;
+            pick.el.click(); await sleep(400);
+            const one = cardsBy(); R.one = { sections: Object.keys(one), cards: one[pick.name], want: pick.n, strain: S.strain, on: rows().filter(x => x.on).map(x => x.name) };
+            btn('Collapse all').click(); await sleep(300); R.collapsed = { pick: folded(pick.name), other: other ? folded(other.name) === otherFolded : true };
+            btn('Expand all').click(); await sleep(300); R.expanded = { pick: folded(pick.name), other: other ? folded(other.name) === otherFolded : true };
+            const ent = T.roster(S.colony).find(e => e.strain === pick.name && !e.gone);
+            ent.rec.hidden = true; MH.app.rerenderBreeding(); await sleep(200); R.hid = { n: rows().find(x => x.name === pick.name).n, cards: Object.values(cardsBy())[0], total: rows()[0].n };
+            ent.rec.hidden = false; MH.app.rerenderBreeding(); await sleep(200); R.unhid = rows().find(x => x.name === pick.name).n;
+            S.q = 'zzz-no-such-text'; q.value = S.q; q.dispatchEvent(new Event('input')); await sleep(300);
+            R.none = { msg: (document.querySelector('#main .empty') || {}).textContent || '', n: rows().find(x => x.name === pick.name).n, zero: rows().find(x => x.name === pick.name).zero };
+            S.q = ''; q.value = ''; q.dispatchEvent(new Event('input')); await sleep(300);
+            document.querySelector('.tabs button[data-tab=cages]').click(); await sleep(400); R.shared = S.strain;
+            document.querySelector('.tabs button[data-tab=breeding]').click(); await sleep(400);
+            rows().find(x => x.name === pick.name).el.click(); await sleep(400);
+            R.back = { strain: S.strain, on: rows()[0].on, sections: Object.keys(cardsBy()).length, want: Object.keys(by).length };""", timeout=90)
+        check("Breeding page: three columns like the Cages page — a ‘Mouseline’ list on the left (with + New mouseline), the breeding cards in the middle, the calendar on the right",
+              r["cols"] == 3 and r["side"] == {"display": "block", "head": "Mouseline", "newBtn": True, "cal": True}, r)
+        check("the list starts at ‘All mouselines’ (selected) with the number of breeding moms; the numbers add up and match the cards shown, one row per mouseline in alphabetical order, rows without a breeding cage are dimmed",
+              r["all"]["name"] == "All mouselines" and r["all"]["on"] and r["all"]["n"] == r["all"]["sum"] == r["all"]["cards"] == r["all"]["roster"] and r["all"]["sorted"] and r["same"] and r["zero"], r)
+        check("clicking a mouseline in the list shows only that mouseline's section (all its cards), highlights it and sets the shared mouseline filter",
+              r["one"] == {"sections": [r["pick"]], "cards": r["one"]["want"], "want": r["one"]["want"], "strain": r["pick"], "on": [r["pick"]]} and r["one"]["cards"] > 0, r["one"])
+        check("with a mouseline picked, the View buttons (Collapse all / Expand all) act on that mouseline only", r["collapsed"] == {"pick": True, "other": True} and r["expanded"] == {"pick": False, "other": True}, (r["collapsed"], r["expanded"], r["hasOther"]))
+        check("hiding a card lowers its mouseline's number in the list at once (and the total); showing it brings the number back",
+              r["hid"] == {"n": r["one"]["want"] - 1, "cards": r["one"]["want"] - 1, "total": r["all"]["n"] - 1} and r["unhid"] == r["one"]["want"], (r["hid"], r["unhid"]))
+        check("search + mouseline: nothing matching says so (naming both) and the list counts follow the search; the filter is shared with the other pages and clicking the picked mouseline again shows everything",
+              "mouseline" in r["none"]["msg"] and "search" in r["none"]["msg"] and r["none"]["n"] == 0 and r["shared"] == r["pick"] and r["back"] == {"strain": None, "on": True, "sections": r["back"]["want"], "want": r["back"]["want"]}, r)
         # --- I: the Rack tab (1st page): size in ⚙ Settings and in the tab, auto-place, move / swap, take out, undo, double-click, saved in the file
         r = run_js(window, """
             const S = MH.app.S, O = MH.ops, sleep = ms => new Promise(r => setTimeout(r, ms)), sz = () => { const g = O.rackConfig(S.colony); return { racks: g.racks, rows: g.rows, cols: g.cols }; };
@@ -607,6 +649,20 @@ def run(window, api):
 
         run_js(window, "await window.pywebview.api.close_file();")
         check("closing the file releases the lock", not Path(str(f2) + ".lock").exists())
+
+        # --- P: a data file written before the program was renamed (format "mousehub", ending .mousehub.json) still opens, takes the lock, and is written back as "mousepy"
+        old = share / "from_before_the_rename.mousehub.json"
+        data = json.loads(f1.read_text(encoding="utf-8")); data["format"] = "mousehub"
+        old.write_text(json.dumps(data), encoding="utf-8")
+        r = run_js(window, f"""
+            await MH.files.openPath({json.dumps(str(old))}); await new Promise(r => setTimeout(r, 500));
+            const S = MH.app.S; R.fmt = S.colony && S.colony.format; R.path = S.path; R.ro = S.readOnly; R.cages = S.colony ? S.colony.cages.length : 0;
+            MH.ops.addMouse(S.colony, S.colony.cages.find(c => c.type === 'female').id, {{tag: 'OLD1', sex: 'F', dob: '2026-09-01'}}); MH.app.after('old format');
+            await MH.files.save(); await new Promise(r => setTimeout(r, 400)); R.dirty = S.dirty;""")
+        now = json.loads(old.read_text(encoding="utf-8"))
+        check("an old data file (format \"mousehub\") still opens as a mousePY file with its lock, and the next Save writes it as format \"mousepy\"",
+              r["path"] == str(old) and r["ro"] is False and r["cages"] == len(data["cages"]) and r["fmt"] == "mousepy" and r["dirty"] is False and now["format"] == "mousepy" and any(m["tag"] == "OLD1" for c in now["cages"] for m in c["mice"]), (r, now["format"]))
+        run_js(window, "await window.pywebview.api.close_file();")
     except SystemExit:
         pass
     except Exception as e:  # noqa: BLE001
@@ -620,9 +676,9 @@ def run(window, api):
         lines = [("PASS  " if ok else "FAIL  ") + name + detail for name, ok, detail in results]
         lines += ["", f"SELFTEST {'OK' if not bad else 'FAILED'}: {len(results) - len(bad)} passed, {len(bad)} failed"]
         print("\n".join(lines))
-        if os.environ.get("MOUSEHUB_SELFTEST_OUT"):   # the packaged app has no console: the report goes to this file instead (packaging/build.py --test)
+        if os.environ.get("MOUSEPY_SELFTEST_OUT"):   # the packaged app has no console: the report goes to this file instead (packaging/build.py --test)
             try:
-                Path(os.environ["MOUSEHUB_SELFTEST_OUT"]).write_text("\n".join(lines) + "\n", encoding="utf-8")
+                Path(os.environ["MOUSEPY_SELFTEST_OUT"]).write_text("\n".join(lines) + "\n", encoding="utf-8")
             except OSError:
                 pass
         EXIT_CODE = 0 if not bad else 1

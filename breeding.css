@@ -1,7 +1,7 @@
 /* Breeding tab — ported from breeding-tracker.html. Cards stay "paper" light in both themes so the colour coding reads the same. */
 :root{--pink:#db2777}
-body[data-tab=breeding] .layout{grid-template-columns:minmax(0,1fr) minmax(340px,440px)}
-body[data-tab=breeding] .side{display:none}
+/* same three columns as the Cages page: mouseline list (left, shared with the other pages) · breeding cards (middle) · calendar (right) */
+body[data-tab=breeding] .layout{grid-template-columns:220px minmax(0,1fr) minmax(340px,400px)}
 
 .grp{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
 .grp-view{background:#eaf3ec;border:1px solid #cfe3d5;border-radius:10px;padding:5px 9px 5px 7px;color:#1f2a37}

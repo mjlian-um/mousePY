@@ -297,7 +297,12 @@
     const short = prompt("Cage number (short, e.g. 994):"); if (!short) return; const tag = prompt("Mom ear tag (e.g. 730):") || ""; const geno = prompt("Genotype (optional):") || "";
     try { T.addManualDam(col(), strain, short.trim(), tag.trim(), geno.trim()); touch(); rerender(); } catch (err) { alert(err.message); }
   }
-  function setAllFolded(entries, folded) { entries.forEach(e => { e.rec.folded = folded; }); Object.keys(br().strains).forEach(n => { br().strains[n].collapsed = folded; }); T.strainNames(col(), entries).forEach(n => { smeta(n).collapsed = folded; }); touch(); rerender(); }
+  /* the mouseline picked in the left column (shared with the Cages / Rack / Archive pages): only that mouseline's cards are shown, and the View buttons act on what is shown */
+  function setAllFolded(entries, folded) {
+    entries.forEach(e => { e.rec.folded = folded; });
+    const only = S().strain, names = only ? [only] : [...new Set([...Object.keys(br().strains), ...T.strainNames(col(), entries)])];
+    names.forEach(n => { smeta(n).collapsed = folded; }); touch(); rerender();
+  }
   function showSummaries(entries) { entries.forEach(e => { e.rec.folded = true; }); T.strainNames(col(), entries).forEach(n => { smeta(n).collapsed = false; }); touch(); rerender(); }
   function showFollowUp(entries) {
     const n = entries.filter(e => e.rec.follow).length; if (!n) { alert("No cages are marked ★ follow yet. Click a cage's ☆ follow badge first."); return; }
@@ -313,13 +318,23 @@
       h("label", { class: "fld", style: "flex-direction:row;align-items:center;gap:4px" }, "Week of", wk), hiddenCount || S().showHidden ? sh : null,
       h("button", { class: "mini", onclick: printWorksheet }, "🖨 Print"));
   }
+  const searchPass = () => { const q = (S().q || "").toLowerCase(); return e => !q || [e.strain, e.cageId, e.short, e.tag, e.genotype, e.rec.notes].join(" ").toLowerCase().includes(q); };
+  /* the left column: every mouseline with the number of breeding moms it shows (counts follow the search box and "show hidden") */
+  function lines() {
+    const all = T.roster(col(), { showHidden: true }), pass = searchPass(), count = {};
+    all.forEach(e => { if ((S().showHidden || !e.rec.hidden) && pass(e)) count[e.strain] = (count[e.strain] || 0) + 1; });
+    const names = new Set([...T.strainNames(col(), all), ...col().strains.map(s => s.name)]);
+    const rows = [...names].sort((a, b) => a.localeCompare(b)).map(name => ({ name, n: count[name] || 0 }));
+    return { total: rows.reduce((a, r) => a + r.n, 0), rows };
+  }
   function renderMain(main) {
-    const entries = T.roster(col(), { showHidden: S().showHidden }), all = T.roster(col(), { showHidden: true }), hiddenCount = all.filter(e => e.rec.hidden).length;
-    main.append(toolbar(entries, hiddenCount));
-    const q = (S().q || "").toLowerCase(), pass = e => !q || [e.strain, e.cageId, e.short, e.tag, e.genotype, e.rec.notes].join(" ").toLowerCase().includes(q);
-    const names = T.strainNames(col(), all).sort((a, b) => a.localeCompare(b)); let shown = 0;
+    const only = S().strain, mine = e => !only || e.strain === only;
+    const entries = T.roster(col(), { showHidden: S().showHidden }), all = T.roster(col(), { showHidden: true }), hiddenCount = all.filter(e => e.rec.hidden && mine(e)).length;
+    main.append(toolbar(entries.filter(mine), hiddenCount));
+    const q = (S().q || "").toLowerCase(), pass = searchPass();
+    const names = only ? [only] : T.strainNames(col(), all).sort((a, b) => a.localeCompare(b)); let shown = 0;
     names.forEach(name => { const es = entries.filter(e => e.strain === name && pass(e)); if (q && !es.length) return; shown++; main.append(strainEl(name, es)); });
-    if (!shown) main.append(h("div", { class: "empty" }, "No breeding cages yet. Cages with a B or E prefix appear here automatically."));
+    if (!shown) main.append(h("div", { class: "empty" }, only || q ? `No breeding cages match ${[only ? `the mouseline “${only}”` : "", q ? `the search “${S().q}”` : ""].filter(Boolean).join(" and ")}.` : "No breeding cages yet. Cages with a B or E prefix appear here automatically."));
   }
 
   /* ---------- calendar (4 weeks, Mon–Sun) ---------- */
@@ -433,5 +448,5 @@
     window.print();
   }
 
-  MH.breedingUI = { renderMain, renderRight };
+  MH.breedingUI = { renderMain, renderRight, lines };
 })(window.MH = window.MH || {});

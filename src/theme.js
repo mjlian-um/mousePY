@@ -2,7 +2,7 @@
 /* Light / dark / system theme. Loaded in <head> so the right theme is applied before anything is drawn (no flash).
    The choice is kept in localStorage (browser) and — in the desktop app — in the per-computer settings file (files.js wires that up). */
 (function (MH) {
-  const KEY = "mousehub.theme", MODES = ["light", "dark", "system"], ICON = { light: "☀", dark: "☾", system: "◐" }, NAME = { light: "Light", dark: "Dark", system: "Match the system" };
+  const KEY = "mousepy.theme", MODES = ["light", "dark", "system"], ICON = { light: "☀", dark: "☾", system: "◐" }, NAME = { light: "Light", dark: "Dark", system: "Match the system" };
   let mode = "light"; const listeners = [];   // light is the default
   try { const s = localStorage.getItem(KEY); if (MODES.includes(s)) mode = s; } catch (e) { /* storage may be unavailable */ }
 
