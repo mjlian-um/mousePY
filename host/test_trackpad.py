@@ -50,6 +50,7 @@ class Stub:
 
 
 TOUCH_BAR = {"family": 105, "w": 2170, "h": 60, "builtin": True, "force": True}
+MACBOOK_PRO_2021 = {"family": 105, "w": 15780, "h": 9780, "builtin": True, "force": True}   # MacBookPro18,1: the trackpad says 105 too
 MACBOOK = {"family": 109, "w": 160, "h": 100, "builtin": True, "force": True}
 MAGIC_TRACKPAD = {"family": 130, "w": 160, "h": 115, "builtin": False, "force": True}
 MAGIC_MOUSE = {"family": 112, "w": 50, "h": 110, "builtin": False, "force": False}
@@ -81,6 +82,9 @@ class Choosing(unittest.TestCase):
         self.assertFalse(tp.is_trackpad(105)); self.assertFalse(tp.is_trackpad(112))
         self.assertFalse(tp.is_trackpad(999, 2000, 40), "unknown device shaped like a Touch Bar")
         self.assertTrue(tp.is_trackpad(999, 160, 100), "unknown but trackpad-shaped")
+        self.assertFalse(tp.is_trackpad(105, 2170, 60), "family 105 shaped like a Touch Bar")
+        self.assertFalse(tp.is_trackpad(105, 27000, 1000), "a Touch Bar in the fine units the 2021 trackpad uses")
+        self.assertTrue(tp.is_trackpad(105, 15780, 9780), "family 105 shaped like a trackpad: the 2021 MacBook Pro")
 
     def test_builtin_trackpad_beats_touch_bar_mouse_and_external(self):
         devs = [{"index": i, "trackpad": tp.is_trackpad(d["family"], d["w"], d["h"]), **d} for i, d in enumerate([TOUCH_BAR, MAGIC_MOUSE, MAGIC_TRACKPAD, MACBOOK])]
@@ -95,6 +99,11 @@ class MacWithStandIns(unittest.TestCase):
         i = t.info()
         self.assertTrue(i["available"]); self.assertIn("MacBook trackpad", i["device"]); self.assertFalse(i["simulated"])
         self.assertEqual(stub.count("CFRetain"), stub.count("MTDeviceRelease"))
+
+    def test_2021_macbook_pro_trackpad_reporting_family_105_is_found(self):
+        t, _ = mac([MACBOOK_PRO_2021])
+        i = t.info()
+        self.assertTrue(i["available"]); self.assertIn("MacBook trackpad", i["device"])
 
     def test_no_trackpad_is_explained(self):
         t, stub = mac([TOUCH_BAR, MAGIC_MOUSE])

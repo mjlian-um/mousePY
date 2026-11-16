@@ -61,20 +61,23 @@ class MTTouch(ctypes.Structure):
 FRAME_CALLBACK = ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.POINTER(MTTouch), ctypes.c_int, ctypes.c_double, ctypes.c_int)
 
 # Family ids the library knows as trackpads (see OpenMTDeviceInfo in OpenMultitouchSupport): built-in 98-104 and 109-111, Magic Trackpad 128-130.
-# 105 is the Touch Bar and 112/113 are Magic Mice - their "touches" are not on a flat surface you can put something on.
+# 112/113 are Magic Mice - their "touches" are not on a flat surface you can put something on.
 # 110 is the Apple Silicon built-in Force Touch trackpad (seen on an M4 MacBook Air); 111 is kept for the next of that line. Unknown families
 # still fall through to the size heuristic below, so a new id is detected even before it is listed here.
+# 105 is NOT in either list: it is the Touch Bar on the Touch Bar MacBooks, but the built-in trackpad of the 2021 MacBook Pro (MacBookPro18,1,
+# M1 Pro) reports 105 as well (surface 15780 x 9780). So 105 is decided by its shape: a long thin strip is a Touch Bar, anything else a trackpad.
 TRACKPAD_FAMILIES = {98, 99, 100, 101, 102, 103, 104, 109, 110, 111, 128, 129, 130}
-NOT_TRACKPAD_FAMILIES = {105, 112, 113}
+NOT_TRACKPAD_FAMILIES = {112, 113}
+STRIP_RATIO = 8   # a surface more than this many times wider than it is high is a Touch Bar, not a trackpad (trackpads are about 1.6)
 
 
 def is_trackpad(family: int, width: int = 0, height: int = 0) -> bool:
-    """Is this multitouch device something you can put a load on?  (Unknown families: use the size heuristic of the library.)"""
+    """Is this multitouch device something you can put a load on?  (Unknown families and 105: use the shape of the sensor surface.)"""
     if family in TRACKPAD_FAMILIES:
         return True
     if family in NOT_TRACKPAD_FAMILIES:
         return False
-    if width > 1000 and height < 100:   # Touch Bar shape
+    if height <= 0 or width > STRIP_RATIO * height:   # no size known, or Touch Bar shape (the units differ between devices, the ratio does not)
         return False
     return width > height and width > 50 and height > 20
 
