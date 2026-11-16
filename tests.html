@@ -247,7 +247,8 @@ fetch("../2026-11.msj").then(r => r.text()).then(async text => {
     e0.rec.pupsDob = was.dob; e0.rec.pupsBorn = e0.rec.pupsCurrent = String(was.count + 1);
     eq("only the number differs → only the number is sent", T.pupsToCage(e0.rec, fresh().info).edit, { count: String(was.count + 1) });
     e0.rec.pupsDob = ""; e0.rec.pupsBorn = ""; e0.rec.pupsCurrent = "3";
-    eq("a number without a DOB is not sent (a litter needs a DOB) — use cage data / type the DOB instead", T.pupsToCage(e0.rec, fresh().info), null);
+    up = T.pupsToCage(e0.rec, fresh().info);
+    eq("you cleared the DOB but a number is still in the record (pups died early): the offer is still to remove the litter — a record without a DOB has no litter (the button must show up)", [!!up.remove, up.edit, up.was, !!T.pupsMismatch(e0.rec, fresh().info)], [true, undefined, was, true]);
     e0.rec.pupsCurrent = "";
     up = T.pupsToCage(e0.rec, fresh().info);
     eq("record with no pup data at all (you removed DOB + number) → the offer is to remove the cage's litter", [!!up.remove, up.edit, up.was], [true, undefined, was]);
@@ -260,6 +261,52 @@ fetch("../2026-11.msj").then(r => r.text()).then(async text => {
     eq("a count of 0 is refused by the cage and leaves it alone", [throwsMsg(() => O.editLitter(c, CG, lit().uid, T.pupsToCage(e0.rec, fresh().info).edit)), lit().count], ["Please enter a valid number of pups.", was.count]);
     e0.rec.timed = true; eq("a timed record never offers Update cage", T.pupsToCage(e0.rec, fresh().info), null);
     eq("a manual record without a cage never offers it", T.pupsToCage(T.ensureRec({}), null), null);
+  }
+  { // card → cage when the cage has NO litter yet: a DOB (and, optionally, a number) typed on the card is reported and "add litter to cage" is offered; the cage page then has the litter; weaning it there clears the card
+    const c = fromMsj(), ros = () => T.roster(c);
+    const e0 = ros().find(x => x.info && x.info.dam.uid && !x.rec.timed && !x.info.dam.litter && !x.info.cage.litters.length && !x.manual);
+    const CG = e0.cageId, uid = e0.info.dam.uid, cur = () => ros().find(x => x.info && x.info.dam.uid === uid), cage = () => O.cageById(c, CG), dob = "2026-11-12";
+    eq("a dam whose cage has no litter and whose card has no pups: nothing to report, nothing to send", [!!T.pupsMismatch(e0.rec, e0.info), T.pupsToCage(e0.rec, e0.info)], [false, null]);
+    e0.rec.pupsBorn = "5"; eq("a number alone (no DOB) is not a litter: no conflict, nothing to send", [!!T.pupsMismatch(e0.rec, cur().info), T.pupsToCage(e0.rec, cur().info)], [false, null]);
+    e0.rec.pupsBorn = ""; e0.rec.pupsDob = dob;
+    let mm = T.pupsMismatch(e0.rec, cur().info), up = T.pupsToCage(e0.rec, cur().info);
+    eq("you type a DOB on the card and the cage has no litter: the conflict is reported (it used to be ignored), with nothing from the cage to copy", [!!mm, mm && mm.noLitter, mm && mm.mDob, mm && mm.mCount], [true, true, "", ""]);
+    eq("…and the offer is to ADD the litter: your DOB, number not entered yet, her id", [up.add, up.mother.uid, up.was, up.uid], [{ dob, count: "" }, uid, null, undefined]);
+    e0.rec.pupsBorn = e0.rec.pupsCurrent = "6"; eq("with a number on the card the litter gets it", T.pupsToCage(e0.rec, cur().info).add, { dob, count: "6" });
+    O.history.reset();
+    eq("the cage's own New pups still insists on a number; only the card's offer may leave it out", [throwsMsg(() => O.addPups(c, CG, { dob, count: "", motherUid: uid })), throwsMsg(() => O.addPups(c, CG, { dob, count: "x", allowNoCount: true, motherUid: uid }))], ["Please enter a valid number of pups.", "Please enter a valid number of pups."]);
+    O.addPups(c, CG, { dob: up.add.dob, count: "6", allowNoCount: true, motherUid: uid });
+    const L = () => cage().litters[0];
+    eq("after ‘add litter to cage’: the cage has her litter (DOB, 6 pups, mother), the card and the cage agree, nothing left to send", [cage().litters.length, L().dob, L().count, L().motherUid, !!T.pupsMismatch(e0.rec, cur().info), T.pupsToCage(e0.rec, cur().info)], [1, dob, 6, uid, false, null]);
+    eq("…the card remembers that the cage has the litter, and it is one undo step", [cur().rec.src.pups, O.history.undoLabel()], [dob, "New pups"]);
+    O.history.undo(c);
+    eq("Ctrl+Z takes the litter out of the cage again (the card follows the cage and drops those pups)", [cage().litters.length, cur().rec.pupsDob], [0, ""]);
+    // no number at all: the litter is made with an unknown number (the cage shows ×?)
+    e0.rec.pupsDob = dob; e0.rec.pupsBorn = e0.rec.pupsCurrent = ""; e0.rec.src.pups = "";
+    up = T.pupsToCage(e0.rec, cur().info); O.addPups(c, CG, { dob: up.add.dob, count: up.add.count, allowNoCount: true, motherUid: uid });
+    eq("a litter added without a number has count 0 (unknown) and the card and cage still agree", [L().count, !!T.pupsMismatch(e0.rec, cur().info), T.pupsToCage(e0.rec, cur().info)], [0, false, null]);
+    eq("…it cannot be weaned until the number is set (Edit litter)", throwsMsg(() => O.wean(c, CG, L().uid, [{ sex: "F", count: 1, cageId: CG }])), "Cannot wean because the number of pups is invalid.");
+    // the card is changed afterwards → Update cage (edit) as before; the DOB cleared → remove
+    e0.rec.pupsBorn = e0.rec.pupsCurrent = "4"; up = T.pupsToCage(e0.rec, cur().info);
+    eq("later you type the number on the card (the cage's litter has none yet): a conflict is reported and Update cage would set the number on the cage's litter", [!!T.pupsMismatch(e0.rec, cur().info), up.edit, up.add], [true, { count: "4" }, undefined]);
+    O.editLitter(c, CG, up.uid, up.edit); eq("…and the two agree again", [L().count, !!T.pupsMismatch(e0.rec, cur().info)], [4, false]);
+    // weaning on the cage page clears the card (scenario: record on the card → cage → wean)
+    O.wean(c, CG, L().uid, [{ sex: "F", count: 4, cageId: CG }]);
+    eq("weaning that litter on the cage page clears the card's DOB and numbers", [cur().rec.pupsDob, cur().rec.pupsBorn, cur().rec.pupsCurrent, cage().litters.length], ["", "", "", 0]);
+    // never offered: timed record; a litter with that DOB under another mother; a manual record
+    const ex = ros().find(x => x.info && x.info.dam.uid && x.info.dam.uid !== uid && !x.rec.timed && !x.info.cage.litters.length && !x.info.dam.litter);
+    O.addPups(c, ex.cageId, { dob, count: 3, motherUid: "" });   // a litter of that cage with no mother recorded
+    ex.rec.pupsDob = dob; const info2 = ros().find(x => x.key === ex.key).info;
+    eq("the cage already has a litter with the card's DOB (mother not recorded): no conflict and no second litter is offered", [!!T.pupsMismatch(ex.rec, info2), T.pupsToCage(ex.rec, info2) && T.pupsToCage(ex.rec, info2).add], [false, null]);
+    const tm = ros().find(x => x.rec.timed && x.info); if (tm) { tm.rec.pupsDob = "2026-11-02"; eq("a timed record never reports a missing litter or offers one", [!!(T.pupsMismatch(tm.rec, tm.info) && T.pupsMismatch(tm.rec, tm.info).noLitter), T.pupsToCage(tm.rec, tm.info)], [false, null]); }
+    eq("a record of a dam who is no longer in a cage (no cage data) reports nothing", [T.pupsMismatch(T.ensureRec({ pupsDob: dob }), null), T.pupsToCage(T.ensureRec({ pupsDob: dob }), null)], [null, null]);
+  }
+  { // two litters in one cage: a card that follows the OLDER litter is not “changed” and must not overwrite the newer one
+    const c = fromMsj(), ros = () => T.roster(c), e0 = ros().find(x => x.info && x.info.dam.uid && !x.rec.timed && !x.info.cage.litters.length && !x.manual);
+    const CG = e0.cageId, uid = e0.info.dam.uid, cur = () => ros().find(x => x.info && x.info.dam.uid === uid);
+    O.addPups(c, CG, { dob: "2026-11-01", count: 4, motherUid: uid }); O.addPups(c, CG, { dob: "2026-11-10", count: 5, motherUid: uid });
+    cur().rec.pupsDob = "2026-11-01"; cur().rec.pupsBorn = cur().rec.pupsCurrent = "4";
+    eq("the card follows the older of two litters in the cage: no warning and nothing is offered that would overwrite the newer litter", [!!T.pupsMismatch(cur().rec, cur().info), T.pupsToCage(cur().rec, cur().info)], [false, null]);
   }
   { // importing an old tracker .json remembers which cage litter the tracker had already seen (so pups you cleared there are not refilled from the cage)
     const c = fromMsj(), CG = "B_10035-00666", lit = T.roster(c).find(x => x.cageId === CG && x.tag === "1174").info.dam.litter;

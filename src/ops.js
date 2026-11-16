@@ -306,8 +306,9 @@
     return females.length;
   });
   def("addPups", "New pups", (col, cageId, f) => {
-    const c = needCage(col, cageId), n = Number(f.count);
-    if (!Number.isInteger(n) || n <= 0) throw new Error("Please enter a valid number of pups.");
+    /* f.allowNoCount: the Breeding card may create a litter before the number of pups is known (the cage then shows ×? until Edit litter sets it) */
+    const c = needCage(col, cageId), noCount = !!f.allowNoCount && (f.count === "" || f.count == null), n = noCount ? 0 : Number(f.count);
+    if (!noCount && (!Number.isInteger(n) || n <= 0)) throw new Error("Please enter a valid number of pups.");
     if (!isoOk(f.dob)) throw new Error("Please enter a valid date of birth.");
     const mother = f.motherUid ? c.mice.find(m => m.uid === f.motherUid) : null;
     if (f.motherUid && !mother) throw new Error("The mother is not in this cage.");

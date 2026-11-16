@@ -82,24 +82,43 @@
     const cur = (m.pupsCurrent !== "" && m.pupsCurrent != null) ? m.pupsCurrent : m.pupsBorn;
     return (m.pupsBorn !== "" && m.pupsBorn != null) ? `${m.pupsBorn}${(cur !== "" && cur != null && cur != m.pupsBorn) ? `→${cur}` : ""}` : "";
   }
-  function pupsMismatch(m, info) {   // the cage's litter differs from what you recorded
-    const lit = info && info.dam.litter; if (!lit) return null;
+  /* The cage and the card each keep the pups (DOB + number); this tells when they disagree.  Two kinds:
+       · the cage HAS a litter for this dam and it differs from the card (DOB or number)      → { mDob, mCount, dobDiff, cntDiff }
+       · the cage has NO litter with the card's DOB (pups you typed on the card that the cage does not know) → same shape + noLitter:true
+     (cards of timed matings have no pups of their own; a litter of the cage under another mother with the card's DOB counts as "the cage has it") */
+  function pupsMismatch(m, info) {
+    if (!info) return null;
+    const lit = info.dam.litter, recDob = m.pupsDob || "", others = info.cage.litters;
+    if (!lit) {
+      if (m.timed || !recDob || others.some(l => l.dob === recDob)) return null;
+      return { mDob: "", mCount: "", dobDiff: true, cntDiff: false, noLitter: true };
+    }
+    if (recDob && others.some(l => l.uid !== lit.uid && l.dob === recDob)) return null;   // the card follows another litter of this cage (two litters in one cage)
     const mDob = lit.dob || "", mCount = lit.count ? String(lit.count) : "";
     if (!mDob && mCount === "") return null;
-    const recDob = m.pupsDob || "", recCount = String((m.pupsCurrent !== "" && m.pupsCurrent != null) ? m.pupsCurrent : (m.pupsBorn ?? ""));
-    const dobDiff = mDob && mDob !== recDob, cntDiff = mCount !== "" && mCount !== recCount;
+    const recCount = String((m.pupsCurrent !== "" && m.pupsCurrent != null) ? m.pupsCurrent : (m.pupsBorn ?? ""));
+    const dobDiff = mDob && mDob !== recDob, cntDiff = mCount !== recCount;   // both ways: the cage has a number the card lacks, or the card has one the cage does not know yet (litter added without a number)
     return (dobDiff || cntDiff) ? { mDob, mCount, dobDiff, cntDiff } : null;
   }
-  /* "Update cage" = the opposite of "use cage data": what this record's pup numbers would do to the cage's litter.
-       record has a DOB            → { edit:{dob?, count?} }  the litter takes the record's DOB, and its number when the record has one (pups now, else born)
-       record has no pup data at all → { remove:true }          the litter would be deleted from the cage
-       only a number (no DOB), a timed record, or no litter → null (nothing safe to send)
-     `was` = the cage's litter as it is now. The UI always asks first. */
+  /* "Update cage" = the opposite of "use cage data": what this record's pups would do to the cage.  The cage has a litter for her:
+       record has a DOB    → { edit:{dob?, count?} }  the litter takes the record's DOB, and its number when the record has one (pups now, else born)
+       record has no DOB   → { remove:true }          the litter would be deleted from the cage (pups that died early: you cleared the DOB)
+     The cage has no litter for her:
+       record has a DOB    → { add:{dob, count} }     a new litter would be created in the cage (count "" = not entered; the number is optional)
+       record has no DOB, or a timed record, or the cage already has a litter with that DOB under another mother → null (nothing to send)
+     `was` = the cage's litter as it is now (null when there is none). The UI always asks first and one Ctrl+Z undoes it. */
   function pupsToCage(m, info) {
-    const lit = info && info.dam && info.dam.litter; if (m.timed || !lit || !lit.uid) return null;
-    const dob = m.pupsDob || "", cur = (m.pupsCurrent !== "" && m.pupsCurrent != null) ? m.pupsCurrent : m.pupsBorn, count = (cur === "" || cur == null) ? "" : String(cur).trim();
+    if (m.timed || !info || !info.dam) return null;
+    const lit = info.dam.litter, others = info.cage.litters, dob = m.pupsDob || "";
+    const cur = (m.pupsCurrent !== "" && m.pupsCurrent != null) ? m.pupsCurrent : m.pupsBorn, count = (cur === "" || cur == null) ? "" : String(cur).trim();
+    if (!lit) {
+      if (!dob || others.some(l => l.dob === dob)) return null;
+      return { add: { dob, count }, was: null, mother: { uid: info.dam.uid || "", tag: info.dam.tag || "" } };
+    }
+    if (!lit.uid) return null;
+    if (dob && others.some(l => l.uid !== lit.uid && l.dob === dob)) return null;
     const was = { dob: lit.dob || "", count: lit.count || 0 };
-    if (!dob) return count === "" ? { uid: lit.uid, remove: true, was } : null;
+    if (!dob) return { uid: lit.uid, remove: true, was };
     const edit = {}; if (dob !== was.dob) edit.dob = dob; if (count !== "" && count !== String(was.count)) edit.count = count;
     return Object.keys(edit).length ? { uid: lit.uid, edit, was } : null;
   }

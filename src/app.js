@@ -204,7 +204,7 @@
       h("tbody", null, matings.flatMap(m => m.matings.map(r => h("tr", null, h("td", null, "#" + (m.tag || "—")), h("td", null, r.date), h("td", null, r.partners.map(p => "#" + p).join(", ") || "—"), h("td", null, r.hasPlug ? "plug" : "")))))));
     if (c.litters.length) d.append(h("h4", null, "Litters"), h("table", { class: "tbl" }, h("thead", null, h("tr", null, ["DOB", "Pups", "Mother", "Father", "Wean (P21)", ""].map(x => h("th", null, x)))),
       h("tbody", null, c.litters.map(raw => { const l = B.litterInfo(raw);
-        return h("tr", null, h("td", null, l.dob), h("td", null, l.count), h("td", null, raw.motherTag ? "#" + raw.motherTag : "—"), h("td", null, raw.fatherTag ? "#" + raw.fatherTag : "—"),
+        return h("tr", null, h("td", null, l.dob), h("td", null, l.count || "?"), h("td", null, raw.motherTag ? "#" + raw.motherTag : "—"), h("td", null, raw.fatherTag ? "#" + raw.fatherTag : "—"),
           h("td", null, `${l.wean} (${l.daysToWean >= 0 ? "in " + l.daysToWean + " d" : -l.daysToWean + " d overdue"})`),
           h("td", { class: "acts" }, h("button", { class: "mini primary", onclick: () => F.wean(S, c.id, raw.uid, after) }, "Wean"),
             h("button", { class: "mini", onclick: () => F.sacLitter(S, c.id, raw.uid, after) }, "Sac"), h("button", { class: "mini", onclick: () => F.editLitter(S, c.id, raw.uid, after) }, "Edit"),

@@ -170,15 +170,26 @@
   /* ---------- Update cage: send this record's pup DOB / number to the cage's litter ----------
      Normally the cage is the source and this record is only a copy; this is the one way back. It always asks first, goes through the same
      checked, undoable operations as the cage page (editLitter / deleteLitter → Ctrl+Z), and does nothing if the file is read-only. */
+  /* the father to suggest for a litter created from a card: the first partner of the dam's latest mating (what the cage's own "New pups" form pre-fills), if the colony can identify him */
+  function fatherOf(e) {
+    const uid = e.info && e.info.dam && e.info.dam.uid, loc = uid ? MH.ops.locate(col(), uid) : null, ms = loc ? loc.mouse.matings || [] : [], last = ms[ms.length - 1];
+    return last ? MH.pick.resolve(col(), (last.partners || [])[0] || "", (last.partnerUids || [])[0] || "", { sex: "M", strain: e.strain }) : null;
+  }
   function updateCage(e, up) {
-    const O = MH.ops, w = up.was, wasTxt = `DOB ${w.dob ? fmtMD(w.dob) : "—"}, ${w.count || "—"} pups`;
+    const O = MH.ops, w = up.was, wasTxt = w ? `DOB ${w.dob ? fmtMD(w.dob) : "—"}, ${w.count || "—"} pups` : "";
     const go = () => {
-      try { if (up.remove) O.deleteLitter(col(), e.cageId, up.uid); else O.editLitter(col(), e.cageId, up.uid, up.edit); }
-      catch (err) { alert(err.message); return; }
-      if (up.edit && up.edit.dob) e.rec.src.pups = up.edit.dob;   // the record and the cage agree again; clearing the record later stays cleared
-      A().after(up.remove ? `Deleted the litter from cage ${e.short}` : `Updated the litter in cage ${e.short}`, { keepSel: true });
+      try {
+        if (up.add) { const f = fatherOf(e); O.addPups(col(), e.cageId, { dob: up.add.dob, count: up.add.count, allowNoCount: true, motherUid: up.mother.uid, fatherTag: f ? f.tag : "", fatherUid: f ? f.uid : "" }); }
+        else if (up.remove) O.deleteLitter(col(), e.cageId, up.uid); else O.editLitter(col(), e.cageId, up.uid, up.edit);
+      } catch (err) { alert(err.message); return; }
+      if (up.add) e.rec.src.pups = up.add.dob;                       // the record and the cage agree: weaning this litter on the cage page clears the card later
+      else if (up.edit && up.edit.dob) e.rec.src.pups = up.edit.dob;   // the record and the cage agree again; clearing the record later stays cleared
+      A().after(up.add ? `Added the litter to cage ${e.short}` : up.remove ? `Deleted the litter from cage ${e.short}` : `Updated the litter in cage ${e.short}`, { keepSel: true });
     };
-    if (up.remove) confirmBox("Remove litter from cage", `This record has no pup DOB or number. Delete the litter in cage ${e.short} (${wasTxt}) from the cage? The pups disappear from the cage page (to keep a record, use Sac on the cage page instead). Ctrl+Z undoes it.`, "Delete litter", go, true);
+    if (up.add) {
+      const a = up.add, f = fatherOf(e), n = a.count !== "" ? `${a.count} pup${Number(a.count) === 1 ? "" : "s"}` : "number of pups not entered (the cage will show ×?; set it later with Edit litter)";
+      confirmBox("Add litter to cage", `Cage ${e.short} has no litter yet. Add one for ${up.mother.tag ? "#" + up.mother.tag : "this dam"}: DOB ${fmtMD(a.dob)}, ${n}${f ? `, father #${f.tag || "?"} (from her latest mating)` : ""}? The pups then show on the cage page with their wean date. Ctrl+Z undoes it.`, "Add litter", go);
+    } else if (up.remove) confirmBox("Remove litter from cage", `This record has no pup DOB. Delete the litter in cage ${e.short} (${wasTxt}) from the cage? The pups disappear from the cage page (to keep a record, use Sac on the cage page instead). Ctrl+Z undoes it.`, "Delete litter", go, true);
     else confirmBox("Update cage", `Change the litter in cage ${e.short} from ${wasTxt} to DOB ${fmtMD(up.edit.dob || w.dob)}, ${up.edit.count != null ? up.edit.count : (w.count || "—")} pups? This edits the cage itself. Ctrl+Z undoes it.`, "Update cage", go);
   }
 
@@ -206,16 +217,21 @@
       const num = (label, key) => { const i = h("input", { type: "number", min: "0", style: "width:54px" }); i.value = m[key] ?? ""; i.onchange = () => { m[key] = i.value; touch(); rerender(); }; return h("label", { class: "fld" }, label, i); };
       row.append(h("label", { class: "fld" }, "DOB (M/D)", smartDate(m.pupsDob, iso => { m.pupsDob = iso; touch(); rerender(); })), num("# born", "pupsBorn"), num("# now", "pupsCurrent"));
       if (o.wean) row.append(h("div", { class: "hd-sum" }, "→ wean P21 ", bold(fmtMD(o.wean))));
-      const mm = T.pupsMismatch(m, e.info);
-      if (mm) {
-        const warn = h("div", { class: "warn" }, "⚠ In the cage: DOB ", bold(mm.mDob ? fmtMD(mm.mDob) : "—"), ", ", bold(mm.mCount || "—"), " pups — differs from your record. ",
-          h("button", { class: "mini", title: "Copy the cage's litter into this record (the cage is not changed)", onclick: () => { m.pupsDob = mm.mDob; m.pupsBorn = mm.mCount; m.pupsCurrent = mm.mCount; touch(); rerender(); } }, "use cage data"));
-        const up = T.pupsToCage(m, e.info);   // the other direction: this record → the cage's litter (asks first)
-        if (up) warn.append(h("button", { class: "mini upd-cage", title: up.remove ? "Delete the cage's litter, because this record has no pups (asks first)" : "Change the cage's litter to match this record (asks first)", onclick: () => updateCage(e, up) }, up.remove ? "remove litter from cage" : "Update cage"));
-        row.append(warn);
-      }
     }
     sec.append(row); return sec;
+  }
+
+  /* The cage and the card disagree about the pups.  Shown right under the card's header (so it is there when the card is folded and when the Pups section was removed),
+     with one button for each way to settle it:  card ← cage ("use cage data" / "clear pups here")  and  card → cage ("Update cage" / "add litter to cage" / "remove litter from cage", which always ask first). */
+  function syncWarn(e, mm) {
+    const m = e.rec, up = T.pupsToCage(m, e.info);
+    const warn = h("div", { class: "warn sync-warn" }, mm.noLitter ? ["⚠ The cage has no litter with this DOB — the pups on this card are not in the cage. "]
+      : ["⚠ In the cage: DOB ", bold(mm.mDob ? fmtMD(mm.mDob) : "—"), ", ", bold(mm.mCount || "—"), " pups — differs from this card. "],
+      h("button", { class: "mini", title: mm.noLitter ? "Remove these pups from this card, to match the cage (the cage is not changed)" : "Copy the cage's litter into this card (the cage is not changed)",
+        onclick: () => { m.pupsDob = mm.mDob; m.pupsBorn = mm.mCount; m.pupsCurrent = mm.mCount; touch(); rerender(); } }, mm.noLitter ? "clear pups here" : "use cage data"));
+    if (up) warn.append(h("button", { class: "mini upd-cage", title: up.add ? "Create this litter in the cage (asks first); the number of pups is optional" : up.remove ? "Delete the cage's litter, because this card has no pup DOB (asks first)" : "Change the cage's litter to match this card (asks first)", onclick: () => updateCage(e, up) },
+      up.add ? "add litter to cage" : up.remove ? "remove litter from cage" : "Update cage"));
+    return warn;
   }
 
   /* ---------- the dam card ---------- */
@@ -241,8 +257,9 @@
       right.append(badge("☆ follow", m.follow, "★ follow", "Light up this cage for follow-up next time", "follow-badge", b => { m.follow = !m.follow; touch(); b.classList.toggle("on", m.follow); b.textContent = m.follow ? "★ follow" : "☆ follow"; recolor(); }),
         badge("⏳ plug f/u", m.plugFollow, "⏳ plug f/u", "Follow up the plug next time — blue+yellow look like timed, but keeps this a regular breeding cage", "plugfollow-badge", b => { m.plugFollow = !m.plugFollow; touch(); card.classList.toggle("plug-follow", m.plugFollow); b.classList.toggle("on", m.plugFollow); recolor(); }));
       if (e.info && e.info.dam.msjPreg) right.append(h("span", { class: "badge preg", title: "marked pregnant in the cage" }, "preg (cage)"));
-      if (T.pupsMismatch(m, e.info)) {   // regular cards: click to open the Pups section (where “use cage data” / “Update cage” are), even after it was removed
-        const wb = h("span", { class: "badge warn-badge", title: m.timed ? "the cage's litter differs from your record" : "the cage's litter differs from your record — click to review it (use cage data / Update cage)" }, "⚠ pups");
+      const mmb = T.pupsMismatch(m, e.info);
+      if (mmb) {   // regular cards: the ⚠ strip under the header has the buttons; clicking the badge also opens the card and its Pups section (even after it was removed)
+        const wb = h("span", { class: "badge warn-badge", title: m.timed ? "the cage's litter differs from your record" : mmb.noLitter ? "this card has pups the cage does not have — see the ⚠ line below (add litter to cage / clear pups here)" : "the cage's litter differs from this card — see the ⚠ line below (use cage data / Update cage)" }, "⚠ pups");
         if (!m.timed) wb.onclick = ev => { ev.stopPropagation(); if (!m.sections.includes("pups")) m.sections.push("pups"); m.folded = false; touch(); rerender(); };
         right.append(wb);
       }
@@ -251,6 +268,8 @@
     right.append(h("button", { class: "mini del", title: e.info && !e.manual ? "Hide from the Breeding tab (cage data is not changed)" : "Remove this record", onclick: ev => {
       ev.stopPropagation(); if (!confirm(e.info && !e.manual ? `Hide cage ${e.short} #${e.tag} from the Breeding tab? (The cage and mice are not changed; use “Show hidden” to bring it back.)` : `Remove the record for cage ${e.short} #${e.tag}?`)) return; T.removeEntry(col(), e); touch(); rerender(); } }, "✕"));
     hd.append(right); hd.onclick = () => { m.folded = !m.folded; card.classList.toggle("folded"); touch(); }; card.append(hd);
+    const mmw = !e.gone && !m.timed ? T.pupsMismatch(m, e.info) : null;
+    if (mmw) card.append(syncWarn(e, mmw));   // regular cards only (a timed record has no pups of its own)
 
     const body = h("div", { class: "card-body" });
     if (e.gone) body.append(h("div", { class: "gone-bar" }, h("span", null, "🚫 This dam is no longer in a breeding cage (sacrificed, deleted or moved). Confirm to close out — removes the record only."),

@@ -411,8 +411,60 @@ def run(window, api):
         check("‘Update cage’ asks first (names the cage, the old and the new litter, says Ctrl+Z undoes it); Cancel changes nothing", r["dlg"]["title"] == "Update cage" and "Ctrl+Z" in r["dlg"]["text"] and "pups" in r["dlg"]["text"] and r["cancelled"] == {"dob": r["was"]["dob"], "count": r["was"]["count"], "dirty": False, "open": False, "undo": False}, r)
         check("confirming puts the record's DOB and number into the cage's litter, marks the file unsaved, clears the warning and is one undo step", r["done"]["dob"] == r["newDob"] and r["done"]["count"] == r["newCount"] and r["done"]["dirty"] is True and r["done"]["btns"] == [] and not r["done"]["badge"] and "Updated the litter" in r["done"]["status"] and r["done"]["undo"] == "Edit litter" and r["done"]["src"] == r["newDob"], r)
         check("Ctrl+Z puts the cage's litter back; the record keeps what you typed, so the warning returns", r["undone"]["dob"] == r["was"]["dob"] and r["undone"]["count"] == r["was"]["count"] and r["undone"]["btns"] == ["use cage data", "Update cage"] and r["undone"]["recDob"] == r["newDob"], r)
-        check("removed the Pups section (record empty): the corner ⚠ pups stays; clicking it reopens the section with ‘use cage data’ and ‘remove litter from cage’", r["closedSection"] == {"warn": False, "badge": True} and r["reopened"] == {"btns": ["use cage data", "remove litter from cage"], "section": True}, r)
+        check("removed the Pups section (card empty): the ⚠ line with ‘use cage data’ and ‘remove litter from cage’ is still under the header (the buttons are always there), and so is the corner ⚠ pups; clicking the badge reopens the Pups section", r["closedSection"] == {"warn": True, "badge": True} and r["reopened"] == {"btns": ["use cage data", "remove litter from cage"], "section": True}, r)
         check("‘remove litter from cage’ asks (red button, says Ctrl+Z undoes it); confirming deletes only that litter, the record stays empty, and undo brings it back", r["rmDlg"]["title"] == "Remove litter from cage" and r["rmDlg"]["danger"] and "Ctrl+Z" in r["rmDlg"]["text"] and r["removed"]["n"] == r["n0"] - 1 and r["removed"]["recDob"] == "" and not r["removed"]["badge"] and not r["removed"]["warn"] and r["removed"]["dirty"] is True and "Deleted the litter" in r["removed"]["status"] and r["restored"] == {"n": r["n0"], "dob": r["was"]["dob"], "count": r["was"]["count"], "badge": True}, r)
+        # --- R: Breeding card → cage when the cage has NO litter: the DOB typed on the card shows ⚠ and an "add litter to cage" button (asks, one undo; number optional); a number typed later offers Update cage;
+        #        weaning on the cage page clears the card; clearing the DOB offers "remove litter from cage" even when a number is left in the record
+        r = run_js(window, """
+            const S = MH.app.S, T = MH.tracker, O = MH.ops, sleep = ms => new Promise(r => setTimeout(r, ms));
+            const cardOf = e => [...document.querySelectorAll('#main .card')].find(c => c.querySelector('.cageno').firstChild.textContent === e.short && c.querySelector('.tag').textContent.startsWith('#' + e.tag));
+            const top = () => [...document.querySelectorAll('.overlay')].pop(), btn = (root, txt) => [...root.querySelectorAll('button')].find(b => b.textContent === txt);
+            S.tab = 'breeding'; S.strain = null; S.q = ''; MH.app.renderAll(); await sleep(300);
+            const ent = T.roster(S.colony).find(x => !x.gone && x.info && x.info.dam.uid && !x.manual && !x.rec.timed && !x.info.dam.litter && !x.info.cage.litters.length && x.tag); R.found = !!ent;
+            const CG = ent.cageId, uid = ent.info.dam.uid, cage = () => O.cageById(S.colony, CG), L = () => cage().litters[0];
+            const warn = () => { const c = cardOf(ent); return c ? c.querySelector('.warn') : null; }, warnBtns = () => (warn() ? [...warn().querySelectorAll('button')].map(b => b.textContent) : []), badge = () => !!cardOf(ent).querySelector('.warn-badge');
+            const field = lab => [...cardOf(ent).querySelectorAll('label.fld')].find(l => l.textContent.startsWith(lab)).querySelector('input');
+            const type = async (lab, v) => { const i = field(lab); i.value = v; i.dispatchEvent(new Event('change')); await sleep(300); };
+            O.history.reset(); ent.rec.sections = ['pups']; ent.rec.folded = false; ent.rec.pupsDob = ''; ent.rec.pupsBorn = ent.rec.pupsCurrent = ''; ent.rec.src.pups = ''; MH.app.renderAll(); await sleep(300);
+            R.empty = { btns: warnBtns(), badge: badge() };
+            ent.rec.folded = true; MH.app.renderAll(); await sleep(200); R.foldedEmpty = !!warn();
+            ent.rec.folded = false; MH.app.renderAll(); await sleep(200);
+            await type('DOB', '11/12/26');
+            ent.rec.folded = true; MH.app.renderAll(); await sleep(200); R.foldedShows = { btns: warnBtns(), visible: !!warn() && warn().offsetParent !== null }; ent.rec.folded = false; MH.app.renderAll(); await sleep(200); R.typed = { dob: ent.rec.pupsDob, btns: warnBtns(), badge: badge(), text: warn() ? warn().textContent : '' };
+            S.dirty = false; btn(warn(), 'add litter to cage').click(); await sleep(200);
+            R.dlg = { title: top().querySelector('h3').textContent, text: top().querySelector('p').textContent };
+            btn(top(), 'Cancel').click(); await sleep(200); R.cancelled = { n: cage().litters.length, dirty: S.dirty, open: !!top() };
+            btn(warn(), 'add litter to cage').click(); await sleep(200); btn(top(), 'Add litter').click(); await sleep(400);
+            R.added = { n: cage().litters.length, dob: L().dob, count: L().count, mother: L().motherUid === uid, dirty: S.dirty, btns: warnBtns(), badge: badge(), status: document.getElementById('status').textContent, undo: O.history.undoLabel(), src: ent.rec.src.pups };
+            await type('# born', '6'); R.number = { btns: warnBtns(), badge: badge() };
+            btn(warn(), 'Update cage').click(); await sleep(200); R.dlg2 = top().querySelector('p').textContent; btn(top(), 'Update cage').click(); await sleep(400);
+            R.numbered = { count: L().count, btns: warnBtns(), badge: badge() };
+            O.wean(S.colony, CG, L().uid, [{ sex: 'F', count: 6, cageId: CG }]); MH.app.renderAll(); await sleep(300);
+            R.weaned = { dob: ent.rec.pupsDob, born: ent.rec.pupsBorn, now: ent.rec.pupsCurrent, section: ent.rec.sections.includes('pups'), n: cage().litters.length, badge: badge(), warn: !!warn() };
+            MH.app.undo(); await sleep(300); S.tab = 'breeding'; MH.app.renderAll(); await sleep(300);
+            R.unweaned = { n: cage().litters.length, dob: ent.rec.pupsDob, born: ent.rec.pupsBorn, section: ent.rec.sections.includes('pups'), badge: badge() };
+            await type('DOB', ''); R.cleared = { dob: ent.rec.pupsDob, born: ent.rec.pupsBorn, btns: warnBtns(), badge: badge() };
+            S.dirty = false; btn(warn(), 'remove litter from cage').click(); await sleep(200); R.rmDlg = { title: top().querySelector('h3').textContent, danger: !!top().querySelector('.danger-btn') };
+            btn(top(), 'Delete litter').click(); await sleep(400);
+            R.removed = { n: cage().litters.length, dirty: S.dirty, btns: warnBtns(), badge: badge(), status: document.getElementById('status').textContent };
+            let guard = 0; while (O.history.canUndo() && guard++ < 10) MH.app.undo();
+            ent.rec.pupsDob = ''; ent.rec.pupsBorn = ent.rec.pupsCurrent = ''; ent.rec.src.pups = ''; ent.rec.sections = ent.rec.sections.filter(k => k !== 'pups'); MH.app.renderAll(); await sleep(200);
+            R.restored = { n: cage().litters.length, mice: cage().mice.length };""", timeout=90)
+        check("Breeding card: a dam whose cage has no litter shows no warning while her card has no pups", r["found"] and r["empty"] == {"btns": [], "badge": False}, r["empty"])
+        check("a FOLDED card with a pups conflict shows the ⚠ line and its buttons too (they are not hidden inside the folded part); with no conflict a folded card shows none", r["foldedEmpty"] is False and r["foldedShows"] == {"btns": ["clear pups here", "add litter to cage"], "visible": True}, (r["foldedEmpty"], r["foldedShows"]))
+        check("typing a DOB on that card (the cage has no litter) shows the ⚠ with ‘clear pups here’ and ‘add litter to cage’, and the corner ⚠ pups — the button is there even though the number is not entered",
+              r["typed"]["dob"] == "2026-11-12" and r["typed"]["btns"] == ["clear pups here", "add litter to cage"] and r["typed"]["badge"] and "no litter" in r["typed"]["text"], r["typed"])
+        check("‘add litter to cage’ asks first (names the cage, the DOB, that the number is not entered, says Ctrl+Z undoes it); Cancel changes nothing",
+              r["dlg"]["title"] == "Add litter to cage" and "11/12" in r["dlg"]["text"] and "not entered" in r["dlg"]["text"] and "Ctrl+Z" in r["dlg"]["text"] and r["cancelled"] == {"n": 0, "dirty": False, "open": False}, r["dlg"])
+        check("confirming creates the litter in the cage (her DOB, her as mother, number still unknown), marks the file unsaved, clears the warning, is one undo step and the card remembers the cage has it",
+              r["added"]["n"] == 1 and r["added"]["dob"] == "2026-11-12" and r["added"]["count"] == 0 and r["added"]["mother"] and r["added"]["dirty"] is True and r["added"]["btns"] == [] and not r["added"]["badge"] and "Added the litter" in r["added"]["status"] and r["added"]["undo"] == "New pups" and r["added"]["src"] == "2026-11-12", r["added"])
+        check("typing the number on the card afterwards (the cage's litter has none) offers Update cage; confirming puts the number on the cage's litter and the warning goes",
+              r["number"] == {"btns": ["use cage data", "Update cage"], "badge": True} and "6 pups" in r["dlg2"] and r["numbered"] == {"count": 6, "btns": [], "badge": False}, (r["number"], r["dlg2"], r["numbered"]))
+        check("weaning that litter on the cage page clears the card (DOB, numbers, Pups section) — no warning left; Ctrl+Z on the wean fills it from the cage again",
+              r["weaned"] == {"dob": "", "born": "", "now": "", "section": False, "n": 0, "badge": False, "warn": False} and r["unweaned"] == {"n": 1, "dob": "2026-11-12", "born": "6", "section": True, "badge": False}, (r["weaned"], r["unweaned"]))
+        check("clearing the DOB while a number is still in the card (pups died early): the ⚠ offers ‘remove litter from cage’; it asks (red button) and deletes only that litter",
+              r["cleared"] == {"dob": "", "born": "6", "btns": ["use cage data", "remove litter from cage"], "badge": True} and r["rmDlg"] == {"title": "Remove litter from cage", "danger": True} and r["removed"]["n"] == 0 and r["removed"]["dirty"] is True and r["removed"]["btns"] == [] and "Deleted the litter" in r["removed"]["status"], (r["cleared"], r["rmDlg"], r["removed"]))
+        check("the cage is back to how it was after undoing all of that (no litter, same mice)", r["restored"]["n"] == 0, r["restored"])
         # --- N: the page order (Rack, Cages, Breeding, Archive); the Cages page's "Next 21 days" panel on / off (remembered per computer); the Export ET window for the sticker printer
         r = run_js(window, """
             const S = MH.app.S, sleep = ms => new Promise(r => setTimeout(r, ms)), shown = () => getComputedStyle(document.getElementById('right')).display !== 'none', ncols = () => getComputedStyle(document.querySelector('.layout')).gridTemplateColumns.split(' ').length;
