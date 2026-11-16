@@ -25,8 +25,9 @@ breeding_*.json
 # Installers / editor / OS leftovers
 *.exe
 *.dmg
-# ...but keep the Windows installer that packaging/build.py copies to installer/ (must stay AFTER "*.exe": the last matching rule wins)
+# ...but keep the installers in installer/ that you want on GitHub with a normal commit (must stay AFTER "*.exe"/"*.dmg": the last matching rule wins)
 !/installer/mousePY-*-windows-*-setup.exe
+!/installer/mousePY-*-macos-*.dmg
 .DS_Store
 Thumbs.db
 .vscode/
