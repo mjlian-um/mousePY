@@ -76,4 +76,4 @@ Press Ctrl+C to stop. If it prints `No trackpad scale here: …` or `the trackpa
 ## Updating mousePY later
 Copy the new files over the old folder (or `git pull`); the hidden `.venv` stays, so it starts instantly. In a brand-new folder the first start simply builds `.venv` again. Your settings and recovery copies live in `~/Library/Application Support/mousePY`, not in the folder.
 
-*Status: the real trackpad reading has so far only been tested with Apple's library stood in for and with a simulated trackpad. The first real Mac run is the test — please send what step 3 prints.*
+*Status: confirmed on real hardware — a MacBook Air (M4, macOS 26), trackpad family 110: the pad streams pressure frames and the live net weight tracks a load after zeroing on a finger. Earlier builds found the trackpad but received no frames, because the Force Touch frames are delivered on a CoreFoundation run loop that nothing was running; mousePY now runs that loop on its own thread while a weighing window is open. If a different Mac still shows "No data from the trackpad yet", send what step 3 prints.*

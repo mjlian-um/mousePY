@@ -60,9 +60,11 @@ class MTTouch(ctypes.Structure):
 # void callback(MTDeviceRef device, MTTouch touches[], int numTouches, double timestamp, int frame)
 FRAME_CALLBACK = ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.POINTER(MTTouch), ctypes.c_int, ctypes.c_double, ctypes.c_int)
 
-# Family ids the library knows as trackpads (see OpenMTDeviceInfo in OpenMultitouchSupport): built-in 98-104 and 109, Magic Trackpad 128-130.
+# Family ids the library knows as trackpads (see OpenMTDeviceInfo in OpenMultitouchSupport): built-in 98-104 and 109-111, Magic Trackpad 128-130.
 # 105 is the Touch Bar and 112/113 are Magic Mice - their "touches" are not on a flat surface you can put something on.
-TRACKPAD_FAMILIES = {98, 99, 100, 101, 102, 103, 104, 109, 128, 129, 130}
+# 110 is the Apple Silicon built-in Force Touch trackpad (seen on an M4 MacBook Air); 111 is kept for the next of that line. Unknown families
+# still fall through to the size heuristic below, so a new id is detected even before it is listed here.
+TRACKPAD_FAMILIES = {98, 99, 100, 101, 102, 103, 104, 109, 110, 111, 128, 129, 130}
 NOT_TRACKPAD_FAMILIES = {105, 112, 113}
 
 
@@ -134,6 +136,10 @@ class MacTrackpad(Trackpad):
         self._cb = None          # must stay referenced while registered, or ctypes frees the C callback and the app crashes
         self._device_name = ""
         self._why = ""
+        self._runloop, self._mode = False, None   # can we pump a CoreFoundation run loop? (the frame callback needs one - see _device_thread)
+        self._thread = None      # the thread that owns the device and pumps the run loop
+        self._pumping = False
+        self._started_evt = None
         self._load()
 
     # -- loading the private library
@@ -161,6 +167,17 @@ class MacTrackpad(Trackpad):
                     raise
                 fn.restype, fn.argtypes = res, args
             self._mt, self._cf = mt, cf
+            # The contact-frame callback is delivered through a CoreFoundation run-loop source; _device_thread pumps a run loop so it fires.
+            # CFRunLoopRunInMode(mode, seconds, returnAfterSourceHandled) waits up to `seconds` for a frame; the mode is kCFRunLoopDefaultMode.
+            try:
+                cf.CFRunLoopRunInMode.restype = c_int
+                cf.CFRunLoopRunInMode.argtypes = [vp, ctypes.c_double, c_bool]
+                cf.CFStringCreateWithCString.restype = vp
+                cf.CFStringCreateWithCString.argtypes = [vp, ctypes.c_char_p, ctypes.c_uint32]
+                self._mode = cf.CFStringCreateWithCString(None, b"kCFRunLoopDefaultMode", 0x08000100)   # kCFStringEncodingUTF8
+                self._runloop = bool(self._mode)
+            except Exception:   # stand-ins in the tests have no run-loop functions: the frames are injected by hand instead
+                self._runloop, self._mode = False, None
         except Exception as e:  # not a Mac, the framework moved, a future macOS changed it...
             self._why = f"Could not load Apple's MultitouchSupport ({type(e).__name__}: {e})."
 
@@ -250,24 +267,56 @@ class MacTrackpad(Trackpad):
             with self._lock:
                 self._frames, self._last = 0, {"n": 0, "pressure": 0.0, "at": 0.0}
             self.error = ""
-            self._mt.MTRegisterContactFrameCallback(self._dev, self._cb)
-            status = self._mt.MTDeviceStart(self._dev, 0)
-            if status != 0:
-                self.error = f"MTDeviceStart returned {status}"
+            # Register + MTDeviceStart + the run loop must all live on one thread: the private library delivers every frame through a
+            # CoreFoundation run-loop source on the thread that started the device, so without a running run loop on that thread the callback
+            # never fires - the device looks dead (found, MTDeviceStart == 0, but zero frames). _device_thread owns the device and pumps that loop.
+            self._pumping = True
+            self._started_evt = threading.Event()
             self.running = True
+            self._thread = threading.Thread(target=self._device_thread, name="mousepy-trackpad", daemon=True)
+            self._thread.start()
+            self._started_evt.wait(timeout=2.0)   # so this returns only once MTDeviceStart has run (and self.error reflects it)
             return {"ok": True, "available": True, "device": self._device_name, "simulated": False}
         except Exception as e:
             self._teardown()
             return {"ok": False, "message": f"{type(e).__name__}: {e}"}
 
-    def _teardown(self):
-        dev, cb, self._dev = self._dev, self._cb, None
-        if dev:
-            for step in (lambda: self._mt.MTUnregisterContactFrameCallback(dev, cb), lambda: self._mt.MTDeviceStop(dev), lambda: self._release(dev)):
+    def _device_thread(self):
+        """Owns the device: registers the callback, starts the device, then pumps a run loop so frames are delivered; unregisters and stops on exit."""
+        mt = self._mt
+        try:
+            mt.MTRegisterContactFrameCallback(self._dev, self._cb)
+            status = mt.MTDeviceStart(self._dev, 0)
+            if status != 0:
+                self.error = f"MTDeviceStart returned {status}"
+        except Exception as e:  # noqa: BLE001  - report it to the page instead of dying inside the thread
+            self.error = f"{type(e).__name__}: {e}"
+            if self._started_evt:
+                self._started_evt.set()
+            return
+        if self._started_evt:
+            self._started_evt.set()
+        try:
+            while self._pumping:
+                if self._runloop and self._mode:
+                    self._cf.CFRunLoopRunInMode(self._mode, 0.2, False)   # delivers pending frames, or returns after 0.2 s so _pumping is re-checked
+                else:
+                    time.sleep(0.05)                                      # tests / no run loop: frames are injected by a direct call to the callback
+        finally:
+            for step in (lambda: mt.MTUnregisterContactFrameCallback(self._dev, self._cb), lambda: mt.MTDeviceStop(self._dev)):
                 try:
                     step()
                 except Exception:
                     pass
+
+    def _teardown(self):
+        self._pumping = False
+        t, self._thread = self._thread, None
+        if t is not None and t.is_alive():
+            t.join(timeout=2.0)                 # wait for the device thread to unregister the callback and stop the device
+        dev, self._dev = self._dev, None
+        if dev is not None:
+            self._release(dev)                  # release here, after the device thread is gone, so no frame can arrive into a freed device
         self._cb = None
         self.running = False
 
