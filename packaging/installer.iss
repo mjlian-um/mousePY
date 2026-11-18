@@ -1,5 +1,5 @@
 ; Inno Setup 6 script: the Windows installer wizard (the same kind ilastik ships on Windows).
-; packaging/build.py --package fills in the three values below:  /DAppVersion=0.9  /DSourceDir=<dist\mousePY>  /DOutputDir=<release>  /DOutputName=<file name without .exe>
+; packaging/build.py --package fills in the three values below:  /DAppVersion=0.10  /DSourceDir=<dist\mousePY>  /DOutputDir=<release>  /DOutputName=<file name without .exe>
 #ifndef AppVersion
   #define AppVersion "0.0"
 #endif

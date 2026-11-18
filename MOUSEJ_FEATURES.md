@@ -79,7 +79,8 @@ Note: your breeding tracker treats a male as "adult/stud-capable" at **42 d**, M
 | Weight log (today editable, last 7 days, no ▲▼ arrows on the box) | ✅ |
 | Breeding pups ⚠ cage-vs-record warning with **use cage data** and **Update cage** / remove litter (asks first, undoable) | ✅ new |
 | 4-week calendar, legend filters, select events → `.ics`; per-cage / per-strain `.ics` | ✅ (same event IDs as before, so re-importing updates rather than duplicates) |
-| Print worksheet | ✅ |
+| Print worksheet | ✅ (Breeding tab: strain notes + cage lines) |
+| *(new)* **Notes tab**: only the strain notes of every mouseline (no cage lines, no purpose), editable right there, as an HTML page to **print**, **copy with formatting** or **save as .html**; print settings: week of, include mouselines without notes | ✅ |
 | Open your `breeding_*.json` | ✅ via **Open…** (needs the colony open first) |
 | Re-import a newer `.msj` keeping your breeding records | ✅ records are carried over by cage + ear tag |
 | Save to a chosen folder (Chrome/Edge), `.md` save | ⏳ (Save .json downloads; folder auto-save planned) |

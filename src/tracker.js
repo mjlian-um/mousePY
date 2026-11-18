@@ -2,7 +2,7 @@
 /* Breeding-tracker data layer (ported from breeding-tracker.html).
    Breeding follow-up lives in colony.breeding, keyed by the DAM'S stable uid — so a record follows her when she is moved,
    her cage is renamed, or she is sacrificed and later restored:
-     colony.breeding = { weekOf, strains:{name:{purpose,notes,collapsed}}, cages:{cageId:{notes,maleOverride}}, dams:{key:record} }
+     colony.breeding = { weekOf (kept for old files, no longer read: "Week of" is automatically the next Monday, MH.app.weekOf), strains:{name:{purpose,notes,collapsed}}, cages:{cageId:{notes,maleOverride}}, dams:{key:record} }
    key = dam uid · "cage:<cageId>" for a breeding cage with no dam · "man:<cageId>|<tag>" for a manually added dam.
    record = { timed, follow, plugSeen, preg, kids, plugFollow, folded, notes, weightLog:{date:grams}, sections[], plugDate, plugUnsure, pregStatus,
               pupsDob, pupsBorn, pupsCurrent, maleIntroDate, maleRecorded, matings:[{male,maleGeno,in,out,plug,confirmed,notPreg,collapsed,note}],

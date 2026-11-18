@@ -34,6 +34,8 @@
   function fmtWDMD(iso) { const d = parseISO(iso); return d ? `${WDAYS[d.getDay()]} ${d.getMonth() + 1}/${d.getDate()}` : ""; }
 
   function mondayOfWeek(iso) { const d = parseISO(iso); d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); return toISO(d); }
+  /* the first Monday AFTER the given day (today when none is given): the "Week of" of a printed list; on a Monday it is the Monday a week later */
+  function nextMonday(iso) { const from = iso || todayISO(), d = parseISO(from); return addDays(from, ((8 - d.getDay()) % 7) || 7); }
   function ageStr(iso) { const a = ageDays(iso); return a == null || a < 0 ? "" : `${(a / 30.44).toFixed(1)} mo`; }
   /* calendar month arithmetic that clamps to the end of short months (Jan 31 + 1 month = Feb 28) */
   function addMonths(iso, n) {
@@ -64,5 +66,5 @@
   }
   function displayLoose(iso, defYear) { if (!iso) return ""; const p = iso.split("-"); if (p.length !== 3) return iso; return p[0] === String(defYear) ? `${+p[1]}/${+p[2]}` : `${+p[1]}/${+p[2]}/${p[0].slice(2)}`; }
 
-  MH.dates = { todayISO, setToday, nowHM, parseISO, toISO, addDays, daysBetween, ageDays, fmtMD, fmtWDMD, mondayOfWeek, ageStr, addMonths, ageMW, fmtMDY, parseLoose, displayLoose };
+  MH.dates = { todayISO, setToday, nowHM, parseISO, toISO, addDays, daysBetween, ageDays, fmtMD, fmtWDMD, mondayOfWeek, nextMonday, ageStr, addMonths, ageMW, fmtMDY, parseLoose, displayLoose };
 })(window.MH = window.MH || {});

@@ -180,6 +180,12 @@ fetch("../2026-11.msj").then(r => r.text()).then(async text => {
   /* ---------------- breeding tab: tracker records, parity numbers, ICS, carry-over ---------------- */
   const T = MH.tracker, I = MH.ics, trk = await fetch("../breeding_2026-11-10_10-18.json").then(r => r.json());
   const fromMsj = () => { O.history.reset(); return structuredClone(col); };
+  { // "Week of" on the printed lists = the next Monday (strictly after the given day: on a Monday it is a week later)
+    const nm = D.nextMonday, dow = iso => D.parseISO(iso).getDay();
+    eq("next Monday: from a Sunday it is tomorrow, from a Monday a week later, from a Wednesday / Saturday the Monday after", [nm("2026-11-15"), nm("2026-11-16"), nm("2026-11-18"), nm("2026-11-21")], ["2026-11-16", "2026-11-23", "2026-11-23", "2026-11-23"]);
+    eq("next Monday crosses a year end (Mon 12/28 and Thu 12/31 -> 1/4) and is always a Monday after the day given", [nm("2026-12-28"), nm("2026-12-31"), ["2026-11-16", "2026-11-17", "2026-11-18", "2026-11-19", "2026-11-20", "2026-11-21", "2026-11-22"].every(d => dow(nm(d)) === 1 && nm(d) > d && D.daysBetween(d, nm(d)) <= 7)], ["2027-01-04", "2027-01-04", true]);
+    D.setToday("2026-11-18"); eq("with no day given it counts from today", D.nextMonday(), "2026-11-23"); D.setToday(null);
+  }
   eq("loose dates: 6/21 -> year filled in; 6/21/27 -> 2027; junk -> null; empty -> empty", [D.parseLoose("6/21", "2026"), D.parseLoose("6/21/27", "2026"), D.parseLoose("13/40", "2026"), D.parseLoose("", "2026")], ["2026-06-21", "2027-06-21", null, ""]);
   { // import your real breeding-tracker file
     const c = fromMsj(); eq("fresh colony: no breeding records of yours yet", T.meaningfulCount(c), 0);

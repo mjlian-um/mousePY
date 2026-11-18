@@ -465,6 +465,113 @@ def run(window, api):
         check("clearing the DOB while a number is still in the card (pups died early): the ⚠ offers ‘remove litter from cage’; it asks (red button) and deletes only that litter",
               r["cleared"] == {"dob": "", "born": "6", "btns": ["use cage data", "remove litter from cage"], "badge": True} and r["rmDlg"] == {"title": "Remove litter from cage", "danger": True} and r["removed"]["n"] == 0 and r["removed"]["dirty"] is True and r["removed"]["btns"] == [] and "Deleted the litter" in r["removed"]["status"], (r["cleared"], r["rmDlg"], r["removed"]))
         check("the cage is back to how it was after undoing all of that (no litter, same mice)", r["restored"]["n"] == 0, r["restored"])
+        # --- S: the Notes tab = the Breeding page's STRAIN NOTES as a small HTML document (no cage lines, no purpose, no box): mouseline list on the left, print settings on the right;
+        #        ✎ Edit notes writes the same strain notes the Breeding page shows; Print / Copy (with formatting) / Save .html / Export CSV; the picked mouseline and the search filter it
+        r = run_js(window, """
+            const S = MH.app.S, T = MH.tracker, sleep = ms => new Promise(r => setTimeout(r, ms)), br = T.ensureBreeding(S.colony);
+            const tab = t => { document.querySelector('.tabs button[data-tab=' + t + ']').click(); return sleep(400); };
+            S.strain = null; S.q = ''; document.getElementById('q').value = '';
+            const orig = JSON.parse(JSON.stringify(br.strains)), names = S.colony.strains.map(s => s.name).sort((a, b) => a.localeCompare(b)), A = names[0], B = names[1], C = names[2];
+            window.__notesOrig = orig;
+            Object.keys(br.strains).forEach(n => { br.strains[n].notes = ''; });
+            const meta = n => (br.strains[n] = br.strains[n] || { purpose: '', notes: '', collapsed: false }), TXT = '- first\\n\\n• second\\nthird  \\n<b>x</b> & y';
+            meta(A).notes = TXT; meta(A).purpose = 'maintenance'; meta(B).notes = 'only one'; meta(B).purpose = 'cross';   // purposes are set: they must NOT appear on the Notes page
+            const nm = MH.dates.nextMonday(MH.dates.todayISO()); br.weekOf = '2020-01-06'; S.weekOf = null;   // a stale week stored in an old file must be ignored: the week is the next Monday
+            await tab('notes');
+            const doc = () => document.querySelector('#main .ndoc'), h2s = () => [...doc().querySelectorAll('h2')].map(h => h.textContent), lis = () => [...doc().querySelectorAll('li')].map(l => l.textContent);
+            const sideRows = () => [...document.querySelectorAll('#side .strain-item')].map(d => ({ name: d.firstChild.textContent, n: +d.querySelector('.n').textContent, on: d.classList.contains('on') }));
+            const chks = () => [...document.querySelectorAll('#right .nopt input')], side = name => [...document.querySelectorAll('#side .strain-item')].find(d => d.firstChild.textContent === name);
+            const tas = () => [...document.querySelectorAll('#main textarea.nedit')], editBtn = () => document.getElementById('btnNotesEdit');
+            R.A = A; R.B = B; R.C = C; R.total = MH.notesUI.lines().rows.length;
+            R.tabs = [...document.querySelectorAll('.tabs button')].map(b => b.dataset.tab);
+            R.page = { h1: doc().querySelector('h1').textContent, h2: h2s(), li: lis(), moms: doc().querySelectorAll('.wline').length, cols: getComputedStyle(document.querySelector('.layout')).gridTemplateColumns.split(' ').length,
+                       panel: [...document.querySelectorAll('#right h2.sec')].map(x => x.textContent), ph: document.getElementById('q').placeholder, bold: doc().querySelectorAll('b').length,
+                       box: getComputedStyle(doc().querySelector('ul')).borderTopStyle, purpose: /maintenance|cross|purpose/i.test(doc().textContent + document.getElementById('right').textContent), edit: editBtn().textContent,
+                       opts: [...document.querySelectorAll('#right .nopt')].map(l => l.textContent.trim()) };
+            const rows = sideRows(); R.side = { all: rows[0], a: rows.find(x => x.name === A), b: rows.find(x => x.name === B), others: rows.slice(1).filter(x => x.name !== A && x.name !== B).every(x => x.n === 0), dim: !!side(C) && side(C).classList.contains('zero') };
+            chks()[0].click(); await sleep(300); R.withEmpty = { h2: h2s().length, none: doc().querySelectorAll('p.none').length }; chks()[0].click(); await sleep(300); R.emptyOff = h2s().length;
+            side(B).click(); await sleep(300); R.pickB = { h2: h2s(), strain: S.strain, on: sideRows().filter(x => x.on).map(x => x.name) }; side(B).click(); await sleep(300); R.pickOff = { n: h2s().length, strain: S.strain };
+            S.q = 'second'; document.getElementById('q').value = 'second'; document.getElementById('q').dispatchEvent(new Event('input')); await sleep(300); R.search = { h2: h2s(), side: sideRows()[0].n };
+            S.q = ''; document.getElementById('q').value = ''; document.getElementById('q').dispatchEvent(new Event('input')); await sleep(300);
+            // "Week of": automatically the next Monday; a date picked by hand overrides it (not saved in the file), clearing the box goes back; the Breeding page shows the same box
+            const wkIn = () => document.querySelector('#right input[type=date]'), setWk = v => { wkIn().value = v; wkIn().dispatchEvent(new Event('change')); return sleep(300); };
+            R.week = { nm, fmt: MH.dates.fmtMDY(nm), dow: MH.dates.parseISO(nm).getDay(), input: wkIn().value, title: doc().querySelector('h1').textContent, stored: br.weekOf };
+            const other = MH.dates.addDays(nm, 7); S.dirty = false; await setWk(other);
+            R.week2 = { input: wkIn().value, title: doc().querySelector('h1').textContent, fmt: MH.dates.fmtMDY(other), dirty: S.dirty, stored: br.weekOf };
+            await tab('breeding'); R.weekBr = document.querySelector('#main input[type=date]').value; await tab('notes');
+            await setWk(''); R.week3 = { input: wkIn().value, title: doc().querySelector('h1').textContent };
+            await tab('breeding'); R.weekBr3 = document.querySelector('#main input[type=date]').value; await tab('notes');
+            // editing on the Notes page: every mouseline (also without notes) gets a box with the raw note text; typing writes the strain note itself
+            editBtn().click(); await sleep(400);
+            R.editOn = { n: tas().length, btn: editBtn().textContent, first: tas().find(t => t.dataset.strain === A).value, empty: tas().find(t => t.dataset.strain === C).value };
+            const taA = tas().find(t => t.dataset.strain === A), taC = tas().find(t => t.dataset.strain === C); S.dirty = false;
+            taA.value = 'line one\\nline two'; taA.dispatchEvent(new Event('input')); taC.value = 'added here'; taC.dispatchEvent(new Event('input')); await sleep(200);
+            R.typed = { a: br.strains[A].notes, c: br.strains[C].notes, dirty: S.dirty, sideA: sideRows().find(x => x.name === A).n, sideC: sideRows().find(x => x.name === C).n, boxes: tas().length };
+            editBtn().click(); await sleep(400);
+            R.editOff = { boxes: tas().length, btn: editBtn().textContent, h2: h2s(), li: lis() };
+            editBtn().click(); await sleep(300); await tab('breeding'); await tab('notes'); R.reopen = { boxes: tas().length, btn: editBtn().textContent };   // leaving the page ends edit mode
+            // the same text on the Breeding page, and the other way round
+            await tab('breeding'); S.strain = A; MH.app.renderAll(); await sleep(300);
+            const bta = () => [...document.querySelectorAll('#main .strain-notes textarea')][0]; R.onBreeding = bta().value;
+            bta().value = 'from breeding'; bta().dispatchEvent(new Event('input')); await tab('notes'); R.fromBreeding = lis(); S.strain = null;
+            meta(A).notes = TXT; meta(C).notes = ''; MH.app.renderAll(); await sleep(300);
+            // Print: the same document goes to the print area and window.print is called
+            const op = window.print; let printed = 0; window.print = () => { printed++; }; document.getElementById('btnNotesPrint').click(); await sleep(200); window.print = op;
+            const pr = document.getElementById('print'); R.print = { printed, h1: pr.querySelector('h1') && pr.querySelector('h1').textContent, h2: [...pr.querySelectorAll('h2')].map(h => h.textContent), buttons: pr.querySelectorAll('button,textarea').length, moms: pr.querySelectorAll('.wline').length, purpose: /maintenance|cross/i.test(pr.textContent), uls: pr.querySelectorAll('ul').length }; pr.innerHTML = '';
+            // Copy: rich clipboard (stubbed) or the ordinary copy command on a selection (stubbed too: a hidden window has no focus)
+            let captured = null, selText = null; const oc = document.execCommand;
+            try { Object.defineProperty(navigator, 'clipboard', { value: { write: async items => { captured = items; } }, configurable: true }); } catch (e) { /* keep the real one */ }
+            document.execCommand = c => { if (c === 'copy') { selText = String(window.getSelection()); return true; } return oc.call(document, c); };
+            const cb = document.getElementById('btnNotesCopy'); cb.click(); await sleep(500); document.execCommand = oc; try { delete navigator.clipboard; } catch (e) { /* the stub is only for this test */ }
+            let html = '', plain = ''; if (captured) { html = await (await captured[0].getType('text/html')).text(); plain = await (await captured[0].getType('text/plain')).text(); }
+            R.copy = { label: cb.textContent, how: MH.notesUI.lastCopy && MH.notesUI.lastCopy.how, html: (MH.notesUI.lastCopy || {}).html, plain: (MH.notesUI.lastCopy || {}).text, clip: captured ? { html, plain } : null, sel: selText };""", timeout=90)
+        A_, B_, C_ = r["A"], r["B"], r["C"]
+        check("the Notes page is the 4th tab (Rack, Cages, Breeding, Notes, Archive) with the same three columns as the other pages: mouselines left, notes in the middle, print settings right (‘✎ Edit notes’ above them, and no purpose option)",
+              r["tabs"] == ["rack", "cages", "breeding", "notes", "archive"] and r["page"]["cols"] == 3 and r["page"]["panel"] == ["Print settings"] and "notes" in r["page"]["ph"].lower() and r["page"]["edit"] == "✎ Edit notes" and r["page"]["opts"] == ["Also list mouselines without notes"], r["page"])
+        check("the page shows only the strain notes: a title, one block per mouseline that has notes (its name only: the purpose is not printed), one plain list item per note line (blank lines and leading ‘-’ / ‘•’ dropped, markup shown as text), no box around the notes and no cage / mom lines",
+              r["page"]["h1"].startswith("Strain Notes — Week of") and r["page"]["h2"] == [A_, B_] and r["page"]["li"] == ["first", "second", "third", "<b>x</b> & y", "only one"] and r["page"]["moms"] == 0 and r["page"]["bold"] == 0 and r["page"]["box"] == "none" and not r["page"]["purpose"], r["page"])
+        check("the left list counts the notes of each mouseline (All = their sum; a mouseline without notes is 0 and dimmed)",
+              r["side"]["all"]["name"] == "All mouselines" and r["side"]["all"]["n"] == 5 and r["side"]["a"]["n"] == 4 and r["side"]["b"]["n"] == 1 and r["side"]["others"] and r["side"]["dim"], r["side"])
+        check("print setting: ‘also list mouselines without notes’ adds the empty ones as ‘(no notes)’ and takes them away again",
+              r["withEmpty"] == {"h2": r["total"], "none": r["total"] - 2} and r["emptyOff"] == 2, (r["withEmpty"], r["emptyOff"]))
+        check("picking a mouseline on the left shows only its notes (and again undoes it); the search box filters by words in a note",
+              r["pickB"] == {"h2": [B_], "strain": B_, "on": [B_]} and r["pickOff"] == {"n": 2, "strain": None} and r["search"] == {"h2": [A_], "side": 4}, (r["pickB"], r["pickOff"], r["search"]))
+        wk = r["week"]
+        check("‘Week of’ is automatically the next Monday (a Monday; the week stored in an old file is ignored): in the title and the date box; a date picked by hand replaces it everywhere (Notes and Breeding) without touching the file, and clearing the box goes back to the next Monday",
+              wk["dow"] == 1 and wk["input"] == wk["nm"] and wk["title"] == f"Strain Notes — Week of {wk['fmt']}" and wk["stored"] == "2020-01-06"
+              and r["week2"]["input"] != wk["nm"] and r["week2"]["title"] == f"Strain Notes — Week of {r['week2']['fmt']}" and r["week2"]["dirty"] is False and r["week2"]["stored"] == "2020-01-06" and r["weekBr"] == r["week2"]["input"]
+              and r["week3"] == {"input": wk["nm"], "title": wk["title"]} and r["weekBr3"] == wk["nm"], r)
+        check("✎ Edit notes: every mouseline (also those without notes) gets a box with its notes, the button turns into ‘✓ Done editing’; typing writes the strain note at once (one note per line), marks the file unsaved and updates the counts on the left",
+              r["editOn"] == {"n": r["total"], "btn": "✓ Done editing", "first": "- first\n\n• second\nthird  \n<b>x</b> & y", "empty": ""} and r["typed"]["a"] == "line one\nline two" and r["typed"]["c"] == "added here" and r["typed"]["dirty"] is True
+              and r["typed"]["sideA"] == 2 and r["typed"]["sideC"] == 1 and r["typed"]["boxes"] == r["total"], (r["editOn"], r["typed"]))
+        check("‘✓ Done editing’ returns to the page with the new notes (the mouseline that had none is now listed); leaving the page ends edit mode",
+              r["editOff"] == {"boxes": 0, "btn": "✎ Edit notes", "h2": [A_, B_, C_], "li": ["line one", "line two", "only one", "added here"]} and r["reopen"] == {"boxes": 0, "btn": "✎ Edit notes"}, (r["editOff"], r["reopen"]))
+        check("it is one text: what was written on the Notes page is in the Breeding page's ‘Strain notes’, and a note written there shows on the Notes page",
+              r["onBreeding"] == "line one\nline two" and r["fromBreeding"] == ["from breeding"], (r["onBreeding"], r["fromBreeding"]))
+        check("Print puts the same document (title, mouseline headings only, plain lists, no cage lines, no buttons or edit boxes) into the print area and calls the print dialog once",
+              r["print"]["printed"] == 1 and r["print"]["h1"].startswith("Strain Notes") and r["print"]["h2"] == [A_, B_] and r["print"]["buttons"] == 0 and r["print"]["moms"] == 0 and not r["print"]["purpose"] and r["print"]["uls"] == 2, r["print"])
+        cp = r["copy"]; got_html = (cp["clip"] or {}).get("html") or cp["html"] or ""; got_text = (cp["clip"] or {}).get("plain") or cp["plain"] or ""
+        copied_ok = (cp["label"] == "Copied ✓" and cp["how"] in ("rich", "selection") and "<h2>" in got_html and "<ul><li>" in got_html and "&lt;b&gt;x&lt;/b&gt; &amp; y" in got_html and "maintenance" not in got_html
+                     and got_text.startswith("Strain Notes — Week of") and "- first" in got_text and "- only one" in got_text and "maintenance" not in got_text and (cp["clip"] is not None or "first" in (cp["sel"] or "")))
+        check("Copy gives a formatted copy (headings and a bullet list, special characters escaped, no purpose) plus a plain-text version; the button says Copied ✓", copied_ok, cp)
+        html_file, csv_file = tmp / "notes.html", tmp / "notes.csv"; api._test["save"] = [str(html_file)]
+        run_js(window, "document.getElementById('btnNotesSave').click(); await new Promise(r => setTimeout(r, 900)); R.x = 1;")
+        txt = html_file.read_text(encoding="utf-8") if html_file.exists() else ""
+        check("Save .html writes a stand-alone page (doctype, its own style without a box around the notes, title, the notes as headings and a list, no purpose, nothing from the program's buttons) through the native Save dialog",
+              txt.startswith("<!doctype html>") and "<style>" in txt and "<title>Strain Notes — Week of" in txt and "<h2>" in txt and "<li>" in txt and "<button" not in txt and "<textarea" not in txt
+              and "&lt;b&gt;x&lt;/b&gt;" in txt and "border-radius" not in txt and "maintenance" not in txt, txt[:300])
+        api._test["save"] = [str(csv_file)]
+        run_js(window, "document.getElementById('btnCsv').click(); await new Promise(r => setTimeout(r, 900)); R.x = 1;")
+        import csv as _csv
+        rows = []
+        if csv_file.exists():
+            with open(csv_file, encoding="utf-8-sig", newline="") as fh:
+                rows = list(_csv.reader(fh))
+        check("Export CSV on the Notes page lists mouseline and notes (one note per line inside the cell)", rows == [["Mouseline", "Notes"], [A_, "first\nsecond\nthird\n<b>x</b> & y"], [B_, "only one"]], rows)
+        run_js(window, """
+            const S = MH.app.S, T = MH.tracker, br = T.ensureBreeding(S.colony), o = window.__notesOrig;
+            Object.keys(br.strains).forEach(n => { if (!(n in o)) delete br.strains[n]; }); Object.keys(o).forEach(n => { br.strains[n] = o[n]; });
+            S.strain = null; S.q = ''; MH.app.renderAll(); R.x = 1;""")
         # --- N: the page order (Rack, Cages, Breeding, Archive); the Cages page's "Next 21 days" panel on / off (remembered per computer); the Export ET window for the sticker printer
         r = run_js(window, """
             const S = MH.app.S, sleep = ms => new Promise(r => setTimeout(r, ms)), shown = () => getComputedStyle(document.getElementById('right')).display !== 'none', ncols = () => getComputedStyle(document.querySelector('.layout')).gridTemplateColumns.split(' ').length;
@@ -489,7 +596,7 @@ def run(window, api):
             const ov = document.querySelector('.overlay'), ta = ov.querySelector('textarea');
             R.title = ov.querySelector('h3').textContent; R.text = ta.value; R.ro = ta.readOnly; R.btns = [...ov.querySelectorAll('button')].map(b => b.textContent);
             const copy = [...ov.querySelectorAll('button')].find(b => b.textContent === 'Copy'); copy.click(); await sleep(400); R.copied = copy.textContent;""", timeout=90)
-        check("page order is Rack, Cages, Breeding, Archive (Cages is still the page that opens first)", r["tabs"] == ["rack", "cages", "breeding", "archive"], r["tabs"])
+        check("page order is Rack, Cages, Breeding, Notes, Archive (Cages is still the page that opens first)", r["tabs"] == ["rack", "cages", "breeding", "notes", "archive"], r["tabs"])
         ver = g["VERSION"]
         check("the app is called mousePY: the header shows the mouse-on-a-trackpad logo (loaded) and the name with the version beside it (tooltip names version and system), the page title says mousePY and the window title carries name + version",
               r["ver"]["text"] == "v" + ver and r["ver"]["shown"] and ver in r["ver"]["tip"] and r["ver"]["h1"] == "mousePY v" + ver and r["ver"]["doc"] == "mousePY" and r["ver"]["logo"] and window.title == "mousePY " + ver, (r["ver"], window.title))
@@ -592,7 +699,7 @@ def run(window, api):
             [...document.querySelectorAll('#main .bar button')].find(b => /Rack size/.test(b.textContent)).click(); await sleep(300);
             fld('Number of racks').value = '3'; fld('Rows per rack').value = '8'; fld('Columns per rack').value = '7'; okBtn().click(); await sleep(400);
             R.cfg2 = sz(); R.cells2 = document.querySelectorAll('#main .rcell').length; R.closed2 = !document.querySelector('.overlay');""", timeout=90)
-        check("the 'Rack' tab exists (it is the first tab); the default is 3 racks of 8 x 7 = 168 places", r["tabs"] == ["Rack", "Cages", "Breeding", "Archive"] and r["racks0"] == 3 and r["cells0"] == 168 and r["cfg0"] == {"racks": 3, "rows": 8, "cols": 7}, r)
+        check("the 'Rack' tab exists (it is the first tab); the default is 3 racks of 8 x 7 = 168 places", r["tabs"] == ["Rack", "Cages", "Breeding", "Notes", "Archive"] and r["racks0"] == 3 and r["cells0"] == 168 and r["cfg0"] == {"racks": 3, "rows": 8, "cols": 7}, r)
         check("⚙ Settings has the rack size (shows 3 / 8 / 7); a bad number is refused in the dialog, which stays open", r["setVals"] == ["3", "8", "7"] and "Number of racks must be a whole number" in r["badErr"] and r["stillOpen"], r)
         check("saving Settings with 2 racks of 5 x 4 redraws the Rack tab (2 racks, 40 places) and is one undo step", r["cfg1"] == {"racks": 2, "rows": 5, "cols": 4} and r["racks1"] == 2 and r["cells1"] == 40 and r["undoLabel"] == "Rack size" and r["closed1"], r)
         check("the same size can be set on the Rack tab itself (‘Rack size…’)", r["cfg2"] == {"racks": 3, "rows": 8, "cols": 7} and r["cells2"] == 168 and r["closed2"], r)

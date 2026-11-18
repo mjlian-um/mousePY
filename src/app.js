@@ -10,7 +10,7 @@
     { key: "male", code: "M", label: "Male" }, { key: "other", code: "?", label: "Other" },
   ];
   const TYPE_ORDER = Object.fromEntries(TYPES.map((t, i) => [t.key, i]));
-  const S = { colony: null, fileName: "", path: null, readOnly: false, holder: null, lockLost: false, tab: "cages", q: "", types: new Set(), strain: null, open: new Set(), shut: new Set(), sel: new Set(), asel: new Set(), alimit: 200, dirty: false, upcoming: true };
+  const S = { colony: null, fileName: "", path: null, readOnly: false, holder: null, lockLost: false, tab: "cages", q: "", types: new Set(), strain: null, open: new Set(), shut: new Set(), sel: new Set(), asel: new Set(), alimit: 200, dirty: false, upcoming: true, weekOf: null };
   /* the Cages page's "Next 21 days" panel can be switched off; remembered per computer (settings file in the desktop app, localStorage in a browser) */
   const UP_KEY = "mousepy.upcoming";
   try { if (localStorage.getItem(UP_KEY) === "0") S.upcoming = false; } catch (e) { /* storage may be unavailable */ }
@@ -21,6 +21,10 @@
     renderAll();
   }
   const sexSym = s => (s === "F" ? "♀" : s === "M" ? "♂" : "?");
+  /* "Week of" on the printed lists (Breeding worksheet, Notes page): automatically the NEXT Monday. Changing the date in the box overrides it until the program is closed
+     (it is not saved in the data file); clearing the box goes back to the next Monday. */
+  const weekOf = () => S.weekOf || D.nextMonday(D.todayISO());
+  const setWeekOf = v => { S.weekOf = v || null; };
 
   /* ---------- after every change ---------- */
   function after(msg, o) {
@@ -104,7 +108,7 @@
     const u = $("#btnUndo"), r = $("#btnRedo");
     u.disabled = !O.history.canUndo(); r.disabled = !O.history.canRedo();
     u.title = O.history.canUndo() ? `Undo: ${O.history.undoLabel()} (Ctrl+Z)` : "Nothing to undo"; r.title = O.history.canRedo() ? `Redo: ${O.history.redoLabel()} (Ctrl+Y)` : "Nothing to redo";
-    $("#q").placeholder = S.tab === "archive" ? "Search sacrificed: ID, genotype, reason…" : S.tab === "breeding" ? "Filter breeding cards: cage, ID, genotype, notes…" : S.tab === "rack" ? "Highlight cages: number, mouseline, ID…" : "Search cage, tag, genotype, notes…";
+    $("#q").placeholder = S.tab === "archive" ? "Search sacrificed: ID, genotype, reason…" : S.tab === "breeding" ? "Filter breeding cards: cage, ID, genotype, notes…" : S.tab === "notes" ? "Filter the strain notes: mouseline, words in a note…" : S.tab === "rack" ? "Highlight cages: number, mouseline, ID…" : "Search cage, tag, genotype, notes…";
   }
   function renderStatus() {
     if (!S.colony) { setStatus("No file loaded."); return; }
@@ -128,12 +132,12 @@
     }
     side.append(h("h2", { class: "sec" }, "Mouseline"));
     /* the same list on every page; the number is what the page counts: cages (Cages, Rack), breeding dams (Breeding), sacrificed mice (Archive) */
-    const lines = S.tab === "breeding" ? MH.breedingUI.lines() : null;
+    const lines = S.tab === "breeding" ? MH.breedingUI.lines() : S.tab === "notes" ? MH.notesUI.lines() : null;
     const total = lines ? lines.total : cageTab ? col.cages.filter(c => passes(c, true)).length : col.archive.length;
     const rows = lines ? lines.rows : [...col.strains].sort((a, b) => a.name.localeCompare(b.name)).map(s => ({ name: s.name, n: cageTab ? col.cages.filter(c => c.strain === s.name && passes(c, true)).length : col.archive.filter(e => e.strain === s.name).length }));
     side.append(h("div", { class: "strain-item" + (!S.strain ? " on" : ""), onclick: () => { S.strain = null; renderAll(); } }, h("span", null, "All mouselines"), h("span", { class: "n" }, total)));
     rows.forEach(r => {
-      side.append(h("div", { class: "strain-item" + (S.strain === r.name ? " on" : "") + (lines && !r.n ? " zero" : ""), title: lines ? (r.n ? `${r.n} breeding mom${r.n > 1 ? "s" : ""}` : "no breeding cage") : "", onclick: () => { S.strain = S.strain === r.name ? null : r.name; renderAll(); } },
+      side.append(h("div", { class: "strain-item" + (S.strain === r.name ? " on" : "") + (lines && !r.n ? " zero" : ""), title: lines ? lines.tip(r.n) : "", onclick: () => { S.strain = S.strain === r.name ? null : r.name; renderAll(); } },
         h("span", null, S.tab === "rack" ? MH.rack.strainDot(r.name) : null, r.name), h("span", { class: "n" }, r.n)));
     });
     side.append(h("button", { class: "mini wide-btn", onclick: () => F.newStrain(S, after) }, "+ New mouseline"));
@@ -271,7 +275,7 @@
         MH.files.native() && MH.files.lastFile() ? h("p", null, h("button", { class: "primary", onclick: () => MH.files.openPath(MH.files.lastFile()) }, "Open last file: " + MH.files.lastFile().split(/[\\/]/).pop()), h("div", { class: "small muted" }, MH.files.lastFile())) : null));
       return;
     }
-    if (S.tab === "archive") renderArchive(main); else if (S.tab === "breeding") MH.breedingUI.renderMain(main); else if (S.tab === "rack") MH.rack.renderMain(main); else renderCages(main);
+    if (S.tab === "archive") renderArchive(main); else if (S.tab === "breeding") MH.breedingUI.renderMain(main); else if (S.tab === "notes") MH.notesUI.renderMain(main); else if (S.tab === "rack") MH.rack.renderMain(main); else renderCages(main);
     main.scrollTop = keep;
   }
   function rerenderBreeding() {   // mouseline list (its counts change when a record is hidden / removed / added) + main + calendar, keeping all three scroll positions
@@ -285,6 +289,7 @@
   function renderRight() {
     const r = $("#right"); r.innerHTML = ""; if (!S.colony) return;
     if (S.tab === "breeding") { MH.breedingUI.renderRight(r); return; }
+    if (S.tab === "notes") { MH.notesUI.renderRight(r); return; }
     if (S.tab === "archive") { MH.info.render(r, S.colony, { restore: u => F.restoreSac(S, [u], after), edit: u => F.editSac(S, u, after), openCage: goToCage }); return; }
     if (S.tab === "rack") { MH.rack.renderRight(r); return; }
     if (S.tab !== "cages") return;
@@ -369,6 +374,8 @@
       rows = [["Date sacrificed", "Cage", "Mouseline", "ID", "Sex", "Genotype", "DOB", "Reason", "Mother", "Father", "Notes"], ...archiveRows().map(e => [e.sacDate, e.cage, e.strain, e.tag, e.sex, e.genotype, e.dob, e.reason, e.motherTag, e.fatherTag, e.notes])]; name = `sacrificed_${D.todayISO()}.csv`;
     } else if (S.tab === "rack") {
       rows = MH.rack.csvRows(col); name = `racks_${D.todayISO()}.csv`;
+    } else if (S.tab === "notes") {
+      rows = MH.notesUI.csvRows(); name = `strain_notes_${D.todayISO()}.csv`;
     } else {
       rows = [["Mouseline", "Cage", "Type", "ID", "Sex", "DOB", "Age (wk)", "Age (M/W)", "Genotype", "Fur", "Mother", "Father", "Pregnant", "Newly weaned", "Last mating", "Last weight", "Notes", "Rack location"]];
       col.cages.filter(c => passes(c)).forEach(c => {
@@ -387,7 +394,7 @@
   window.addEventListener("error", ev => { if (/read-only/.test(ev.message || "")) { setStatus("🔒 " + ev.message.replace(/^Uncaught Error: /, "")); ev.preventDefault(); } });
   $("#file").onchange = e => { const f = e.target.files[0]; if (f) openFile(f); e.target.value = ""; };
   $("#btnSave").onclick = () => (MH.files.native() ? MH.files.save() : saveJson()); $("#btnCsv").onclick = exportCsv; $("#btnUndo").onclick = undo; $("#btnRedo").onclick = redo;
-  document.querySelectorAll(".tabs button").forEach(b => { b.onclick = () => { S.tab = b.dataset.tab; $("#main").scrollTop = 0; renderAll(); }; });
+  document.querySelectorAll(".tabs button").forEach(b => { b.onclick = () => { if (b.dataset.tab === "notes" && S.tab !== "notes") MH.notesUI.resetEdit(); S.tab = b.dataset.tab; $("#main").scrollTop = 0; renderAll(); }; });   // the Notes page always opens as the printable page, not in edit mode
   $("#q").oninput = e => { S.q = e.target.value.trim(); S.alimit = 200; renderSide(); renderMain(); };
   /* Ctrl+S / Cmd+S = Save (Ctrl+Shift+S = Save as…, desktop app). Works while typing in a box too: the box is left first so pending edits are committed. */
   window.addEventListener("keydown", e => {
@@ -409,7 +416,7 @@
   ["dragleave", "drop"].forEach(ev => window.addEventListener(ev, e => { e.preventDefault(); document.body.classList.remove("drop-on"); }));
   window.addEventListener("drop", e => { const f = e.dataTransfer.files[0]; if (f) openFile(f, { fromDrop: true }); });
 
-  MH.app = { S, setUpcoming, renderAll, openFile, openText, after, undo, redo, loadColony, markDirty, rerenderBreeding, goToCage, setStatus, passes, TYPES, COLOR_OF, compText };
+  MH.app = { S, weekOf, setWeekOf, setUpcoming, renderAll, renderSide, openFile, openText, after, undo, redo, loadColony, markDirty, rerenderBreeding, goToCage, setStatus, passes, TYPES, COLOR_OF, compText };
   renderAll();
   MH.files.init();   // desktop app only: activates native Open/Save/lock when the Python bridge is present
 })(window.MH = window.MH || {});

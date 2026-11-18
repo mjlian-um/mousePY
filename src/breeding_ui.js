@@ -7,7 +7,7 @@
   const A = () => MH.app, S = () => MH.app.S, col = () => MH.app.S.colony, br = () => T.ensureBreeding(col());
   const calSel = new Set(), calFilter = new Set(); let calIndex = {};
   const touch = () => A().markDirty(), rerender = () => A().rerenderBreeding();
-  const defYear = () => (br().weekOf || D.todayISO()).slice(0, 4);
+  const defYear = () => (S().weekOf || D.todayISO()).slice(0, 4);   // the year a typed M/D date gets: this year (or the year of a week picked by hand), not the year of the automatic next Monday
   const smeta = n => (br().strains[n] = br().strains[n] || { purpose: "", notes: "", collapsed: false });
   const bold = t => h("b", null, t), muted = t => h("span", { class: "muted" }, t);
 
@@ -329,7 +329,8 @@
     entries.forEach(e => { e.rec.folded = !e.rec.follow; }); touch(); rerender(); A().setStatus(`Follow-up view: ${n} cage(s) marked ★.`);
   }
   function toolbar(entries, hiddenCount) {
-    const wk = h("input", { type: "date" }); wk.value = br().weekOf || D.todayISO(); wk.onchange = () => { br().weekOf = wk.value; touch(); };
+    const wk = h("input", { type: "date", title: "Automatically the next Monday. Pick another date to print another week (until the program is closed); clear the box to go back." }); wk.value = A().weekOf();
+    wk.onchange = () => { A().setWeekOf(wk.value); if (!wk.value) rerender(); };
     const sh = h("label", { class: "kv" }, (() => { const c = h("input", { type: "checkbox" }); c.checked = !!S().showHidden; c.onchange = () => { S().showHidden = c.checked; rerender(); }; return c; })(), ` show hidden (${hiddenCount})`);
     return h("div", { class: "bar top bt-bar" }, h("div", { class: "grp grp-view" }, h("span", { class: "grp-label" }, "View"),
       h("button", { class: "mini", onclick: () => setAllFolded(entries, true) }, "Collapse all"), h("button", { class: "mini", title: "Show all cages but fold the editing part", onclick: () => showSummaries(entries) }, "Summaries"),
@@ -344,7 +345,7 @@
     all.forEach(e => { if ((S().showHidden || !e.rec.hidden) && pass(e)) count[e.strain] = (count[e.strain] || 0) + 1; });
     const names = new Set([...T.strainNames(col(), all), ...col().strains.map(s => s.name)]);
     const rows = [...names].sort((a, b) => a.localeCompare(b)).map(name => ({ name, n: count[name] || 0 }));
-    return { total: rows.reduce((a, r) => a + r.n, 0), rows };
+    return { total: rows.reduce((a, r) => a + r.n, 0), rows, tip: n => (n ? `${n} breeding mom${n > 1 ? "s" : ""}` : "no breeding cage") };
   }
   function renderMain(main) {
     const only = S().strain, mine = e => !only || e.strain === only;
@@ -451,7 +452,7 @@
 
   /* ---------- print worksheet ---------- */
   function printWorksheet() {
-    const p = document.getElementById("print"); p.innerHTML = ""; const entries = T.roster(col()), wk = br().weekOf || D.todayISO();
+    const p = document.getElementById("print"); p.innerHTML = ""; const entries = T.roster(col()), wk = A().weekOf();
     p.append(h("h1", null, `Breeding Worksheet — Week of ${D.fmtMDY(wk)}`));
     T.strainNames(col(), entries).sort((a, b) => a.localeCompare(b)).forEach(name => {
       const es = entries.filter(e => e.strain === name), sm = br().strains[name] || {};
@@ -467,5 +468,5 @@
     window.print();
   }
 
-  MH.breedingUI = { renderMain, renderRight, lines };
+  MH.breedingUI = { renderMain, renderRight, lines, purposeLabel };
 })(window.MH = window.MH || {});
