@@ -15,10 +15,21 @@
     form("New mouseline", [{ key: "name", label: "Mouseline name", required: true, hint: "A mouseline groups cages (a strain / project / cross)." }],
       v => { O.addStrain(S.colony, v.name); after(`Added mouseline ${v.name}`); }, { okLabel: "Add" });
   }
+  /* rename a mouseline: its cages, mice, litters, the sacrificed list and the Breeding page's strain notes all follow (one undo step) */
+  function editStrain(S, name, after) {
+    form("Edit mouseline", [{ key: "name", label: "Mouseline name", value: name, required: true, hint: "Renames it everywhere: its cages, mice, litters, the sacrificed list and its strain notes on the Breeding page." }],
+      v => {
+        if (v.name === name) return;
+        O.renameStrain(S.colony, name, v.name);
+        if (S.strain === name) S.strain = v.name;
+        if (S.shut.has(name)) { S.shut.delete(name); S.shut.add(v.name); }
+        after(`Renamed mouseline ${name} → ${v.name}`);
+      }, { okLabel: "Rename" });
+  }
   function deleteStrain(S, name, after) {
     const cages = S.colony.cages.filter(c => c.strain === name), mice = cages.reduce((a, c) => a + c.mice.length, 0);
     confirmBox("Delete mouseline", `Delete "${name}" and its ${plural(cages.length, "cage")} (${plural(mice, "mouse")}) permanently? This can be undone with Undo until you close the page.`, "Delete",
-      () => { O.deleteStrain(S.colony, name); after(`Deleted mouseline ${name}`); }, true);
+      () => { O.deleteStrain(S.colony, name); if (S.strain === name) S.strain = null; S.shut.delete(name); after(`Deleted mouseline ${name}`); }, true);
   }
   function newCage(S, strain, after) {
     const col = S.colony;
@@ -63,7 +74,8 @@
   const parentValues = v => ({ motherTag: v.mother[0] ? v.mother[0].tag : "", motherUid: v.mother[0] ? v.mother[0].uid : "", fatherTag: v.father[0] ? v.father[0].tag : "", fatherUid: v.father[0] ? v.father[0].uid : "" });
   const mouseFields = (col, c, m, extra) => [
     { key: "tag", label: "Mouse ID (ear tag)", value: m ? m.tag : "" },
-    { key: "sex", label: "Sex", type: "select", options: SEXES, value: m ? m.sex : "F" },
+    { key: "sex", label: "Sex", type: "select", options: SEXES, value: m ? m.sex : (O.cageSex(c) || "F"),
+      hint: O.cageSex(c) ? `${O.cageSex(c) === "M" ? "Male" : "Female"} cage: only ${O.cageSex(c) === "M" ? "male" : "female"} mice are accepted here.` : "" },
     { key: "dob", label: "Date of birth", type: "date", value: m ? m.dob : today(), required: true },
     { key: "genotype", label: "Genotype", value: m ? m.genotype : "", suggest: [...new Set([...c.mice.map(x => x.genotype), O.settings(col).weanGenotype])].filter(Boolean) },
     { key: "fur", label: "Fur", type: "select", options: FURS, value: m ? m.fur || "Black" : "Black" },
@@ -75,6 +87,7 @@
     const col = S.colony, c = O.cageById(col, cageId); if (!c) return;
     form(`New mouse in cage ${c.short}`, mouseFields(col, c, null), v => {
       if (v.tag && c.mice.some(m => m.tag === v.tag)) throw new Error(`A mouse with ID ${v.tag} is already in this cage.`);
+      const bad = O.sexConflict(c, v.sex); if (bad) throw new Error("⚠ " + bad);   // a male cage takes only males, a female cage only females
       const { mother, father, ...rest } = v;
       O.addMouse(col, cageId, { ...rest, ...parentValues(v) }); after(`Added mouse ${v.tag || "(no ID)"} to cage ${c.short}`);
     }, { okLabel: "Add mouse", wide: true });
@@ -104,6 +117,7 @@
         if (v[f.key] !== (init[f.key] ?? "")) patch[f.key] = v[f.key];
       }
       if (!Object.keys(patch).length) return;
+      if (patch.sex !== undefined) { const bad = O.sexConflict(c, patch.sex); if (bad) throw new Error("⚠ " + bad + " Move the mouse to another cage first, or rename the cage."); }
       O.editMice(col, ms.map(m => m.uid), patch); after(`Edited ${plural(ms.length, "mouse")}`);
     }, { intro: one ? "" : "Only the fields you change are applied to all selected mice.", wide: true });
   }
@@ -133,6 +147,10 @@
     (v, close) => {
       if (!v.to && !v.newId) throw new Error("Choose a cage or enter a new cage ID.");
       const target = v.newId ? null : O.cageById(col, v.to);
+      /* a male cage takes only males, a female cage only females (a NEW cage's type comes from the first letters of its number) */
+      const dest = target || { id: v.newId.trim(), type: MH.msj.cageType(v.newId.trim()), prefix: MH.msj.cagePrefix(v.newId.trim()) };
+      const wrong = locs.filter(l => O.sexConflict(dest, l.mouse.sex));
+      if (wrong.length) throw new Error(`⚠ ${O.sexConflict(dest, wrong[0].mouse.sex)} Not allowed: ${wrong.map(l => tagOf(l.mouse)).join(", ")}.`);
       const diff = target && locs.some(l => l.mouse.strain !== target.strain);
       const go = () => { const r = O.moveMice(col, locs.map(l => l.mouse.uid), v.newId ? "" : v.to, v.newId ? { id: v.newId } : null); S.sel.clear(); if (v.newId) S.open.add(v.newId); else S.open.add(v.to); after(`Moved ${plural(r.moved, "mouse")}`); };
       if (diff) confirmBox("Moving to different mouseline", `You are moving mice to cage ${target.id} in "${target.strain}". Their mouseline will change. Continue?`, "Move", go); else go();
@@ -343,5 +361,5 @@
       }, { okLabel: "Continue" });
   }
 
-  MH.forms = { newStrain, deleteStrain, newCage, editCage, deleteCage, newMouse, editMice, deleteMice, sacMice, sacLitter, moveMice, mate, newPups, editLitter, deleteLitter, wean, weighMice, lastWeight, records, restoreSac, editSac, cleanUp };
+  MH.forms = { newStrain, editStrain, deleteStrain, newCage, editCage, deleteCage, newMouse, editMice, deleteMice, sacMice, sacLitter, moveMice, mate, newPups, editLitter, deleteLitter, wean, weighMice, lastWeight, records, restoreSac, editSac, cleanUp };
 })(window.MH = window.MH || {});

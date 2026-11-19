@@ -160,6 +160,38 @@ fetch("../2026-11.msj").then(r => r.text()).then(async text => {
     const nStrain = c.strains.length; const d = O.deleteStrain(c, other);
     eq("deleteStrain removes the mouseline with its cages", [c.strains.length, c.cages.some(x => x.strain === other), d.cages > 0], [nStrain - 1, false, true]);
   }
+  { // rename a mouseline: cages, mice, litters, the sacrificed list and the Breeding page's strain notes follow; one undo / redo step; bad names refused
+    const c = fresh(), T2 = MH.tracker, from = (c.strains.find(s => c.cages.some(x => x.strain === s.name && x.mice.length) && c.archive.some(e => e.strain === s.name)) || c.strains[0]).name, to = "Renamed line";
+    const b = T2.ensureBreeding(c); T2.roster(c); b.strains[from] = { purpose: "cross", notes: "keep these notes", collapsed: false };
+    const damKey = Object.keys(b.dams).find(k => b.dams[k].snap && b.dams[k].snap.strain === from), mine = () => c.cages.filter(x => x.strain === from);
+    const nCages = mine().length, nMice = mine().reduce((a, x) => a + x.mice.length, 0), nArch = c.archive.filter(e => e.strain === from).length;
+    const r = O.renameStrain(c, from, to);
+    eq("renameStrain: reports the cages and mice it moved", [r.cages > 0, r.cages, r.mice], [true, nCages, nMice]);
+    eq("…the mouseline, its cages, every mouse and litter and the sacrificed list carry the new name; the old name is gone",
+       [c.strains.some(s => s.name === to), c.strains.some(s => s.name === from), c.cages.filter(x => x.strain === to).length, c.cages.some(x => x.strain === from || x.mice.some(m => m.strain === from) || x.litters.some(l => l.strain === from)), c.archive.filter(e => e.strain === to).length, c.archive.some(e => e.strain === from)],
+       [true, false, nCages, false, nArch, false]);
+    eq("…the Breeding page's strain notes and purpose (and the dam records' snapshots) move with it", [b.strains[to], from in b.strains, damKey ? b.dams[damKey].snap.strain : to], [{ purpose: "cross", notes: "keep these notes", collapsed: false }, false, to]);
+    b.strains[to].notes += " + typed later";
+    O.history.undo(c);
+    eq("undo puts the name back everywhere and moves the strain notes back with it (notes typed since are kept; breeding records are outside the undo snapshots)",
+       [c.strains.some(s => s.name === from), mine().length, b.strains[from] && b.strains[from].notes, to in b.strains, damKey ? b.dams[damKey].snap.strain : from], [true, nCages, "keep these notes + typed later", false, from]);
+    O.history.redo(c);
+    eq("redo renames again and the notes follow", [c.strains.some(s => s.name === to), b.strains[to] && b.strains[to].notes, from in b.strains], [true, "keep these notes + typed later", false]);
+    O.history.undo(c); const before = J(c), other = c.strains.find(s => s.name !== from).name;
+    eq("renameStrain: an existing name, an empty name and an unknown mouseline are refused and change nothing",
+       [throwsMsg(() => O.renameStrain(c, from, other)), throwsMsg(() => O.renameStrain(c, from, "   ")), throwsMsg(() => O.renameStrain(c, "no such line", "x")), J(c) === before],
+       ["That mouseline already exists.", "Please enter a mouseline name.", "Mouseline not found.", true]);
+    eq("renaming to the same name changes nothing", [O.renameStrain(c, from, from).cages, J(c) === before], [0, true]);
+    b.strains.Leftover = { purpose: "", notes: "old notes of a deleted mouseline", collapsed: false }; O.renameStrain(c, from, "Leftover");
+    eq("renaming onto the name of leftover strain notes (of a deleted mouseline) joins the notes instead of losing either", b.strains.Leftover.notes, "old notes of a deleted mouseline\nkeep these notes + typed later");
+  }
+  { // a male cage (M, SM) takes only males and a female cage (F) only females; breeding / timed / other cages take either (the dialogs use sexConflict to refuse the rest)
+    const c = fresh(), pick = t => c.cages.find(x => x.type === t), f = pick("female"), mc = pick("male") || pick("stud"), bre = pick("breeding");
+    eq("cageSex: a female cage wants F, a male or stud-male cage wants M, a breeding cage takes either", [O.cageSex(f), O.cageSex(mc), O.cageSex(bre)], ["F", "M", ""]);
+    eq("a female cage takes females only: male and unknown sex give a warning that names the cage and its letters", [O.sexConflict(f, "F"), O.sexConflict(f, "Female"), O.sexConflict(f, "M").startsWith(`Cage ${f.id} is a female cage (the number starts with “${f.prefix}”): only female mice`), O.sexConflict(f, "U") !== ""], ["", "", true, true]);
+    eq("a male (stud) cage takes males only", [O.sexConflict(mc, "M"), O.sexConflict(mc, "Male"), O.sexConflict(mc, "F").includes("only male mice"), O.sexConflict(mc, "U") !== ""], ["", "", true, true]);
+    eq("breeding, timed and other cages take any sex", [O.sexConflict(bre, "M"), O.sexConflict(bre, "F"), O.sexConflict(bre, "U"), O.sexConflict({ type: "timed", id: "E_1" }, "M"), O.sexConflict({ type: "other", id: "X_1" }, "F")], ["", "", "", "", ""]);
+  }
   { // archive clean-up + edit
     const c = fresh(), a0 = c.archive.length, old = c.archive.filter(e => e.sacDate < "2025-01-01").length;
     const n = O.cleanUpSac(c, "2025-01-01");

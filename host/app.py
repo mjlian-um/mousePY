@@ -26,7 +26,7 @@ ROOT = Path(getattr(sys, "_MEIPASS", HERE.parent)) if FROZEN else HERE.parent   
 INDEX = ROOT / "index.html"
 ICON = ROOT / "assets" / "icon.ico"                                              # the window's icon (all sizes in one file; the packaged app ships it too)
 APP_ID = "mousePY.App"                                                           # Windows' name for this program in the taskbar; the installer's shortcuts carry the same one (packaging/installer.iss)
-VERSION = "0.10"
+VERSION = "0.11"
 OWN_FORMAT = re.compile(r'"format"\s*:\s*"(?:mousepy|mousehub)"')                 # the "format" a data file of this program carries ("mousehub" = written before the rename)
 # pywebview only accepts  "Words and spaces (*.ext;*.ext)"  here — any other character in the description (a "/", a "-"...) makes the dialog raise
 # and nothing opens. host/test_storage.py checks these strings against pywebview's own parser.

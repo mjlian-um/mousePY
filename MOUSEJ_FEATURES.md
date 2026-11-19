@@ -26,7 +26,8 @@ Litter: DOB, count, mother, father, notes.
 ## Mouseline / cage / mouse actions
 | MouseJ | mousePY |
 |---|---|
-| New / delete mouseline (deletes all its cages & mice) | ✅ |
+| New / delete mouseline (deletes all its cages & mice) | ✅ in the left column only; **✎ Edit mouseline** renames it everywhere (cages, mice, sacrificed list, strain notes; one undo) |
+| *(new)* a **male cage (M, SM) takes only males, a female cage (F) only females** — adding, moving into it and changing the sex are refused with a warning | ✅ |
 | New cage (ID must be unique), edit cage (ID, mouseline, notes; rename onto existing ID offers **merge**), delete cage | ✅ |
 | "Done post-weanling" cage checkbox | ✅ |
 | **New mouse**, **Edit mouse** (multi-select batch edit, only changed fields applied) | ✅ |

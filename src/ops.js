@@ -49,23 +49,34 @@
     if (b.cages && b.cages[from]) { b.cages[to] = b.cages[from]; delete b.cages[from]; }
     if (b.dams && b.dams["cage:" + from]) { b.dams["cage:" + to] = b.dams["cage:" + from]; delete b.dams["cage:" + from]; }
   }
+  /* An action can leave a `hook` ({undo(col), redo(col)}) that undo / redo run right after they restore the snapshot: for the few changes that also touch the
+     breeding records, which the snapshots do not cover (renaming a mouseline moves its strain notes; undoing the rename must move them back). */
+  let pendingHook = null;
   function run(col, label, fn) {
     if (MH.readOnly) throw new Error("This file is open read-only — someone else has it open. You can look around and export, but changes cannot be saved.");
-    const before = snapshot(col); let res;
-    try { res = fn(); } catch (e) { restore(col, before); throw e; }
-    undoStack.push({ label, snap: before }); if (undoStack.length > LIMIT) undoStack.shift(); redoStack.length = 0;
+    const before = snapshot(col); let res; pendingHook = null;
+    try { res = fn(); } catch (e) { pendingHook = null; restore(col, before); throw e; }
+    undoStack.push({ label, snap: before, hook: pendingHook }); pendingHook = null; if (undoStack.length > LIMIT) undoStack.shift(); redoStack.length = 0;
     return res;
   }
   const history = {
     reset() { undoStack = []; redoStack = []; },
     canUndo: () => undoStack.length > 0, canRedo: () => redoStack.length > 0,
     undoLabel: () => (undoStack.length ? undoStack[undoStack.length - 1].label : ""), redoLabel: () => (redoStack.length ? redoStack[redoStack.length - 1].label : ""),
-    undo(col) { const e = undoStack.pop(); if (!e) return ""; redoStack.push({ label: e.label, snap: snapshot(col) }); restore(col, e.snap); return e.label; },
-    redo(col) { const e = redoStack.pop(); if (!e) return ""; undoStack.push({ label: e.label, snap: snapshot(col) }); restore(col, e.snap); return e.label; },
+    undo(col) { const e = undoStack.pop(); if (!e) return ""; redoStack.push({ label: e.label, snap: snapshot(col), hook: e.hook }); restore(col, e.snap); if (e.hook) e.hook.undo(col); return e.label; },
+    redo(col) { const e = redoStack.pop(); if (!e) return ""; undoStack.push({ label: e.label, snap: snapshot(col), hook: e.hook }); restore(col, e.snap); if (e.hook) e.hook.redo(col); return e.label; },
   };
 
   /* ---------- actions ---------- */
-  const ops = { history, settings, newUid, locate, cageById, ensureArchiveUids };
+  /* A male cage (M, SM) holds only males and a female cage (F) only females; breeding, timed and other cages hold either. The dialogs use this to refuse a mouse of the
+     wrong sex (adding, moving, changing its sex). `sexConflict` is "" when the sex fits, else the sentence to show. */
+  const cageSex = c => (c.type === "male" || c.type === "stud" ? "M" : c.type === "female" ? "F" : "");
+  function sexConflict(c, sex) {
+    const want = cageSex(c); if (!want || SEX[sex] === want) return "";
+    const word = want === "M" ? "male" : "female", pre = c.prefix || (MH.msj.cagePrefix ? MH.msj.cagePrefix(c.id) : "");
+    return `Cage ${c.id} is a ${word} cage (the number starts with “${pre}”): only ${word} mice can be put in it.`;
+  }
+  const ops = { history, settings, newUid, locate, cageById, ensureArchiveUids, cageSex, sexConflict };
   const def = (name, label, fn) => { ops[name] = (col, ...args) => run(col, label, () => fn(col, ...args)); };
 
   /* mouselines */
@@ -73,6 +84,31 @@
     name = (name || "").trim(); if (!name) throw new Error("Please enter a mouseline name.");
     if (col.strains.some(s => s.name === name)) throw new Error("That mouseline already exists.");
     col.strains.push({ name, notes: "", dateCreated: D.todayISO() });
+  });
+  function renameBreedingStrain(col, from, to) {   // the Breeding page's strain notes / purpose and the "gone dam" snapshots follow a renamed mouseline
+    const b = col.breeding; if (!b) return;
+    const src = b.strains && b.strains[from];
+    if (src !== undefined) {
+      const dst = b.strains[to];
+      if (dst) { dst.notes = [dst.notes, src.notes].filter(t => t && String(t).trim()).join("\n"); dst.purpose = dst.purpose || src.purpose; } else b.strains[to] = src;   // leftover notes of a deleted mouseline of that name are kept (joined)
+      delete b.strains[from];
+    }
+    Object.values(b.dams || {}).forEach(d => { if (d && d.snap && d.snap.strain === from) d.snap.strain = to; });
+  }
+  def("renameStrain", "Rename mouseline", (col, from, to) => {
+    to = (to || "").trim(); if (!to) throw new Error("Please enter a mouseline name.");
+    const s = col.strains.find(x => x.name === from); if (!s) throw new Error("Mouseline not found.");
+    if (to === from) return { cages: 0, mice: 0 };
+    if (col.strains.some(x => x.name === to)) throw new Error("That mouseline already exists.");
+    s.name = to; let cages = 0, mice = 0;
+    col.cages.forEach(c => {
+      if (c.strain === from) { c.strain = to; cages++; }
+      c.mice.forEach(m => { if (m.strain === from) { m.strain = to; mice++; } }); c.litters.forEach(l => { if (l.strain === from) l.strain = to; });
+    });
+    col.archive = col.archive.map(e => (e.strain === from ? { ...e, strain: to } : e));   // a new array: the archive is shared with undo snapshots and never mutated in place
+    renameBreedingStrain(col, from, to);
+    pendingHook = { undo: c => renameBreedingStrain(c, to, from), redo: c => renameBreedingStrain(c, from, to) };
+    return { cages, mice };
   });
   def("deleteStrain", "Delete mouseline", (col, name) => {
     if (!col.strains.some(s => s.name === name)) throw new Error("Mouseline not found.");

@@ -140,7 +140,12 @@
       side.append(h("div", { class: "strain-item" + (S.strain === r.name ? " on" : "") + (lines && !r.n ? " zero" : ""), title: lines ? lines.tip(r.n) : "", onclick: () => { S.strain = S.strain === r.name ? null : r.name; renderAll(); } },
         h("span", null, S.tab === "rack" ? MH.rack.strainDot(r.name) : null, r.name), h("span", { class: "n" }, r.n)));
     });
-    side.append(h("button", { class: "mini wide-btn", onclick: () => F.newStrain(S, after) }, "+ New mouseline"));
+    /* every mouseline action lives here, in the left column (never in the middle): new · edit (rename) · delete the picked one */
+    side.append(h("button", { class: "mini wide-btn", id: "btnNewStrain", onclick: () => F.newStrain(S, after) }, "+ New mouseline"));
+    if (S.strain && col.strains.some(s => s.name === S.strain)) {
+      side.append(h("button", { class: "mini wide-btn", id: "btnEditStrain", title: `Rename “${S.strain}” (its cages, mice and notes follow)`, onclick: () => F.editStrain(S, S.strain, after) }, "✎ Edit mouseline"),
+        h("button", { class: "mini wide-btn danger", id: "btnDeleteStrain", title: `Delete “${S.strain}” with its cages and mice`, onclick: () => F.deleteStrain(S, S.strain, after) }, "🗑 Delete mouseline"));
+    } else side.append(h("p", { class: "muted small", id: "strainHint" }, "Pick a mouseline above to rename or delete it."));
   }
 
   /* ---------- cages tab ---------- */
@@ -219,7 +224,7 @@
   function renderCages(main) {
     const col = S.colony, vis = col.cages.filter(c => passes(c));
     const od = S.upcoming ? 0 : MH.tracker.upcoming(col, 21).overdue.length;   // panel switched off: still say if a wean is overdue
-    main.append(h("div", { class: "bar top" }, h("button", { class: "mini", onclick: () => F.newCage(S, S.strain, after) }, "+ New cage"), h("button", { class: "mini", onclick: () => F.newStrain(S, after) }, "+ New mouseline"),
+    main.append(h("div", { class: "bar top" }, h("button", { class: "mini", onclick: () => F.newCage(S, S.strain, after) }, "+ New cage"),
       vis.length ? h("button", { class: "mini et-shown", title: "ear tags + genotypes of the cages listed below (use the search / filters to choose which) as text for the sticker printer", onclick: () => MH.labels.show(vis) }, `📋 Export ET · ${vis.length} cage${vis.length === 1 ? "" : "s"}`) : null,
       h("button", { class: "mini toggle" + (S.upcoming ? " on" : ""), id: "btnUp", title: S.upcoming ? "Hide the “Next 21 days” panel on the right" : "Show the “Next 21 days” panel on the right", onclick: () => setUpcoming(!S.upcoming) }, "📅 Next 21 days" + (od ? ` · ⚠ ${od} overdue` : "")),
       h("span", { class: "muted small" }, "Click a cage to open it · tick mice to Edit / Mate / Sac / Move / Delete")));
@@ -230,8 +235,7 @@
       const mice = cages.reduce((a, c) => a + c.mice.length, 0), shut = S.shut.has(strain);
       main.append(h("div", { class: "strain-hd", onclick: () => { shut ? S.shut.delete(strain) : S.shut.add(strain); renderMain(); } },
         h("span", { class: "caret" }, shut ? "▶" : "▼"), h("h3", null, strain), h("span", { class: "muted small" }, `${cages.length} cages · ${mice} mice`), h("span", { class: "spacer" }),
-        h("button", { class: "mini", onclick: e => { e.stopPropagation(); F.newCage(S, strain, after); } }, "+ Cage"),
-        h("button", { class: "mini danger", title: "delete mouseline", onclick: e => { e.stopPropagation(); F.deleteStrain(S, strain, after); } }, "✕")));
+        h("button", { class: "mini", onclick: e => { e.stopPropagation(); F.newCage(S, strain, after); } }, "+ Cage")));   // (mouseline actions are in the left column only)
       if (!shut) cages.forEach(c => main.append(cageEl(c)));
     });
   }
@@ -318,8 +322,9 @@
   }
 
   /* ---------- history ---------- */
-  function undo() { if (!S.colony) return; const l = O.history.undo(S.colony); if (l) { S.dirty = true; S.sel.clear(); renderAll(); setStatus(`Undid: ${l}`); } }
-  function redo() { if (!S.colony) return; const l = O.history.redo(S.colony); if (l) { S.dirty = true; S.sel.clear(); renderAll(); setStatus(`Redid: ${l}`); } }
+  const dropStaleStrain = () => { if (S.strain && !S.colony.strains.some(s => s.name === S.strain)) S.strain = null; };   // the picked mouseline may be gone after an undo / redo (renamed, new, deleted)
+  function undo() { if (!S.colony) return; const l = O.history.undo(S.colony); if (l) { S.dirty = true; S.sel.clear(); dropStaleStrain(); renderAll(); setStatus(`Undid: ${l}`); } }
+  function redo() { if (!S.colony) return; const l = O.history.redo(S.colony); if (l) { S.dirty = true; S.sel.clear(); dropStaleStrain(); renderAll(); setStatus(`Redid: ${l}`); } }
 
   /* ---------- files ---------- */
   /* ctx (desktop app): {path, kind:"mousepy"|"msj", readOnly, holder, dirty}. An imported .msj never gets a path: its first Save asks where to put the shared file. */

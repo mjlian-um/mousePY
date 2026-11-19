@@ -572,6 +572,87 @@ def run(window, api):
             const S = MH.app.S, T = MH.tracker, br = T.ensureBreeding(S.colony), o = window.__notesOrig;
             Object.keys(br.strains).forEach(n => { if (!(n in o)) delete br.strains[n]; }); Object.keys(o).forEach(n => { br.strains[n] = o[n]; });
             S.strain = null; S.q = ''; MH.app.renderAll(); R.x = 1;""")
+        # --- T: mouseline actions live in the LEFT column only (new · edit = rename · delete the picked one; nothing in the middle) and a male / female cage takes only mice of its sex
+        r = run_js(window, """
+            const S = MH.app.S, O = MH.ops, T = MH.tracker, sleep = ms => new Promise(r => setTimeout(r, ms)), br = T.ensureBreeding(S.colony);
+            const tab = t => { document.querySelector('.tabs button[data-tab=' + t + ']').click(); return sleep(400); };
+            const top = () => [...document.querySelectorAll('.overlay')].pop(), btn = (root, t) => [...root.querySelectorAll('button')].find(b => b.textContent === t);
+            const sideBtns = () => [...document.querySelectorAll('#side button')].map(b => b.textContent), side = name => [...document.querySelectorAll('#side .strain-item')].find(d => d.firstChild.textContent === name);
+            S.strain = null; S.q = ''; document.getElementById('q').value = ''; S.types.clear(); await tab('cages');
+            R.mid = { bar: [...document.querySelectorAll('#main .bar.top button')].map(b => b.textContent), danger: document.querySelectorAll('#main .strain-hd .danger').length, perStrain: [...document.querySelectorAll('#main .strain-hd button')].map(b => b.textContent).filter((t, i, a) => a.indexOf(t) === i) };
+            R.left0 = { btns: sideBtns(), hint: !!document.getElementById('strainHint') };
+            const X = S.colony.strains.map(s => s.name).sort((a, b) => a.localeCompare(b)).find(n => S.colony.cages.some(c => c.strain === n && c.mice.length)), other = S.colony.strains.map(s => s.name).find(n => n !== X);
+            const prevMeta = br.strains[X]; br.strains[X] = { purpose: 'cross', notes: 'rename keeps this', collapsed: false };
+            side(X).click(); await sleep(300); R.left1 = { btns: sideBtns(), hint: !!document.getElementById('strainHint') };
+            await tab('breeding'); R.onBreeding = sideBtns(); await tab('cages');
+            const nCages = S.colony.cages.filter(c => c.strain === X).length, nArch = S.colony.archive.filter(e => e.strain === X).length;
+            document.getElementById('btnEditStrain').click(); await sleep(250);
+            let ov = top(), inp = ov.querySelector('input'); R.dlg = { title: ov.querySelector('h3').textContent, value: inp.value === X };
+            inp.value = other; btn(ov, 'Rename').click(); await sleep(250); R.dup = { err: ov.querySelector('.form-err').textContent, open: !!top() };
+            inp.value = 'RenamedLine1'; S.dirty = false; btn(ov, 'Rename').click(); await sleep(400);
+            R.renamed = { has: S.colony.strains.some(s => s.name === 'RenamedLine1'), old: S.colony.strains.some(s => s.name === X), cages: S.colony.cages.filter(c => c.strain === 'RenamedLine1').length, nCages, arch: S.colony.archive.filter(e => e.strain === 'RenamedLine1').length, nArch,
+                          strain: S.strain, dirty: S.dirty, notes: (br.strains['RenamedLine1'] || {}).notes, oldMeta: X in br.strains, status: document.getElementById('status').textContent, row: [...document.querySelectorAll('#side .strain-item.on')].map(d => d.firstChild.textContent), open: !!top() };
+            MH.app.undo(); await sleep(300);
+            R.undone = { old: S.colony.strains.some(s => s.name === X), nw: S.colony.strains.some(s => s.name === 'RenamedLine1'), strain: S.strain, notes: (br.strains[X] || {}).notes, newMeta: 'RenamedLine1' in br.strains, cages: S.colony.cages.filter(c => c.strain === X).length };
+            // delete from the left column
+            O.addStrain(S.colony, 'ZZ temp line'); MH.app.after('temp'); await sleep(300); side('ZZ temp line').click(); await sleep(300);
+            document.getElementById('btnDeleteStrain').click(); await sleep(250); ov = top(); R.delDlg = { title: ov.querySelector('h3').textContent, danger: !!ov.querySelector('.danger-btn') };
+            btn(ov, 'Delete').click(); await sleep(400);
+            R.deleted = { gone: !S.colony.strains.some(s => s.name === 'ZZ temp line'), strain: S.strain, hint: !!document.getElementById('strainHint'), open: !!top() };
+            if (prevMeta === undefined) delete br.strains[X]; else br.strains[X] = prevMeta; S.strain = null; MH.app.renderAll(); await sleep(200);
+            // sex rule: a female cage takes only females, a male (stud) cage only males, a breeding cage either
+            const fc = S.colony.cages.find(c => c.type === 'female' && c.mice.some(m => m.sex === 'F')), mc = S.colony.cages.find(c => c.type === 'male' || c.type === 'stud'), bc = S.colony.cages.find(c => c.type === 'breeding');
+            const field = (o, lab) => [...o.querySelectorAll('label.fld')].find(l => l.firstChild && l.firstChild.textContent.replace(/ \\*$/, '') === lab), inputOf = (o, lab) => field(o, lab).querySelector('input,select');
+            const openNew = async cage => { MH.forms.newMouse(S, cage.id, MH.app.after); await sleep(250); return top(); };
+            const tryAdd = async (cage, sex, tag) => { const o = await openNew(cage), n0 = cage.mice.length; inputOf(o, 'Sex').value = sex; inputOf(o, 'Mouse ID (ear tag)').value = tag; btn(o, 'Add mouse').click(); await sleep(300);
+              return { n: cage.mice.length - n0, open: !!top(), err: o.querySelector('.form-err') ? o.querySelector('.form-err').textContent : '' }; };
+            let o2 = await openNew(fc); R.fNew = { def: inputOf(o2, 'Sex').value, hint: (field(o2, 'Sex').querySelector('.hint') || { textContent: '' }).textContent }; btn(o2, 'Cancel').click(); await sleep(150);
+            R.fMale = await tryAdd(fc, 'M', 'SXF1'); btn(top(), 'Cancel').click(); await sleep(150);
+            R.fUnknown = await tryAdd(fc, 'U', 'SXF2'); btn(top(), 'Cancel').click(); await sleep(150);
+            R.fFemale = await tryAdd(fc, 'F', 'SXF3');
+            o2 = await openNew(mc); R.mNew = { def: inputOf(o2, 'Sex').value, hint: (field(o2, 'Sex').querySelector('.hint') || { textContent: '' }).textContent }; btn(o2, 'Cancel').click(); await sleep(150);
+            R.mFemale = await tryAdd(mc, 'F', 'SXM1'); btn(top(), 'Cancel').click(); await sleep(150);
+            R.mMale = await tryAdd(mc, 'M', 'SXM2');
+            o2 = await openNew(bc); R.bNew = { def: inputOf(o2, 'Sex').value, hint: (field(o2, 'Sex').querySelector('.hint') || { textContent: '' }).textContent }; btn(o2, 'Cancel').click(); await sleep(150);
+            R.bMale = await tryAdd(bc, 'M', 'SXB1');
+            MH.app.undo(); MH.app.undo(); MH.app.undo(); await sleep(300);   // the three mice that were allowed go again
+            // moving a mouse into a cage of the other sex, and into a NEW cage whose letters say so
+            const fm = fc.mice.find(m => m.sex === 'F'); R.moveSetup = { ok: !!fm && !!mc };
+            const openMove = async () => { MH.forms.moveMice(S, [fm.uid], MH.app.after); await sleep(250); return top(); };
+            let om = await openMove(); inputOf(om, 'To cage').value = mc.id; btn(om, 'Move').click(); await sleep(250);
+            R.moveBad = { err: om.querySelector('.form-err').textContent, stays: O.locate(S.colony, fm.uid).cage.id === fc.id, open: !!top() };
+            inputOf(om, 'To cage').value = ''; inputOf(om, '…or a new cage ID').value = 'M_99999-99955'; btn(om, 'Move').click(); await sleep(250);
+            R.moveNewBad = { err: om.querySelector('.form-err').textContent, made: !!O.cageById(S.colony, 'M_99999-99955'), stays: O.locate(S.colony, fm.uid).cage.id === fc.id };
+            inputOf(om, '…or a new cage ID').value = 'F_99999-99955'; btn(om, 'Move').click(); await sleep(400);
+            R.moveNewOk = { made: !!O.cageById(S.colony, 'F_99999-99955'), moved: O.locate(S.colony, fm.uid).cage.id === 'F_99999-99955', open: !!top() }; MH.app.undo(); await sleep(300);
+            R.moveUndone = { gone: !O.cageById(S.colony, 'F_99999-99955'), back: O.locate(S.colony, fm.uid).cage.id === fc.id };
+            // changing the sex of a mouse in a female cage to male
+            MH.forms.editMice(S, [fm.uid], MH.app.after); await sleep(250); const oe = top(); inputOf(oe, 'Sex').value = 'M'; btn(oe, 'OK').click(); await sleep(250);
+            R.editBad = { err: oe.querySelector('.form-err').textContent, sex: O.locate(S.colony, fm.uid).mouse.sex, open: !!top() }; btn(oe, 'Cancel').click(); await sleep(150);""", timeout=120)
+        X_ = r["moveSetup"]
+        check("mouseline actions are in the left column only: the middle column of the Cages page has no ‘+ New mouseline’ and no mouseline delete button (only ‘+ New cage’ and a ‘+ Cage’ per mouseline); the left column has ‘+ New mouseline’ and, with nothing picked, a hint",
+              "+ New mouseline" not in r["mid"]["bar"] and "+ New cage" in r["mid"]["bar"] and r["mid"]["danger"] == 0 and r["mid"]["perStrain"] == ["+ Cage"] and r["left0"] == {"btns": ["+ New mouseline"], "hint": True}, (r["mid"], r["left0"]))
+        check("picking a mouseline in the left column adds ‘✎ Edit mouseline’ and ‘🗑 Delete mouseline’ there (on every page that has the list, e.g. Breeding) and removes the hint",
+              r["left1"] == {"btns": ["+ New mouseline", "✎ Edit mouseline", "🗑 Delete mouseline"], "hint": False} and r["onBreeding"] == ["+ New mouseline", "✎ Edit mouseline", "🗑 Delete mouseline"], (r["left1"], r["onBreeding"]))
+        check("‘✎ Edit mouseline’ opens a rename window with the current name; an existing name is refused (the window stays open)",
+              r["dlg"] == {"title": "Edit mouseline", "value": True} and "already exists" in r["dup"]["err"] and r["dup"]["open"], (r["dlg"], r["dup"]))
+        rn = r["renamed"]
+        check("renaming changes the mouseline everywhere: its cages and the sacrificed list carry the new name, the old name is gone, the picked mouseline follows, the strain notes of the Breeding page move along, the file is marked unsaved",
+              rn["has"] and not rn["old"] and rn["cages"] == rn["nCages"] and rn["arch"] == rn["nArch"] and rn["strain"] == "RenamedLine1" and rn["notes"] == "rename keeps this" and not rn["oldMeta"] and rn["dirty"] is True and "Renamed mouseline" in rn["status"] and rn["row"] == ["RenamedLine1"] and not rn["open"], rn)
+        ud = r["undone"]
+        check("Ctrl+Z puts the old name back everywhere, including the strain notes, and unpicks the name that no longer exists", ud["old"] and not ud["nw"] and ud["strain"] is None and ud["notes"] == "rename keeps this" and not ud["newMeta"] and ud["cages"] == rn["nCages"], ud)
+        check("‘🗑 Delete mouseline’ in the left column asks first (red button) and deletes the picked mouseline; nothing stays picked",
+              r["delDlg"] == {"title": "Delete mouseline", "danger": True} and r["deleted"] == {"gone": True, "strain": None, "hint": True, "open": False}, (r["delDlg"], r["deleted"]))
+        check("a female cage's New mouse window starts on Female and says only females are accepted; a male cage's on Male; a breeding cage's takes either",
+              X_["ok"] and r["fNew"]["def"] == "F" and "only female mice" in r["fNew"]["hint"] and r["mNew"]["def"] == "M" and "only male mice" in r["mNew"]["hint"] and r["bNew"]["hint"] == "", (r["fNew"], r["mNew"], r["bNew"]))
+        check("adding a male (or a mouse of unknown sex) to a female cage is refused with a warning naming the cage; a female is added",
+              r["fMale"]["n"] == 0 and r["fMale"]["open"] and "female cage" in r["fMale"]["err"] and r["fMale"]["err"].startswith("⚠") and r["fUnknown"]["n"] == 0 and "female cage" in r["fUnknown"]["err"] and r["fFemale"] == {"n": 1, "open": False, "err": ""}, (r["fMale"], r["fUnknown"], r["fFemale"]))
+        check("adding a female to a male cage is refused; a male is added; a breeding cage takes a male",
+              r["mFemale"]["n"] == 0 and r["mFemale"]["open"] and "male cage" in r["mFemale"]["err"] and r["mMale"] == {"n": 1, "open": False, "err": ""} and r["bMale"] == {"n": 1, "open": False, "err": ""}, (r["mFemale"], r["mMale"], r["bMale"]))
+        check("moving a female into a male cage is refused with the warning and the mouse names, and the mouse stays; the same for a NEW cage whose number starts with M (no cage is created); a new F cage works and one undo takes it back",
+              "male cage" in r["moveBad"]["err"] and r["moveBad"]["stays"] and r["moveBad"]["open"] and "Not allowed" in r["moveBad"]["err"] and "male cage" in r["moveNewBad"]["err"] and not r["moveNewBad"]["made"] and r["moveNewBad"]["stays"]
+              and r["moveNewOk"] == {"made": True, "moved": True, "open": False} and r["moveUndone"] == {"gone": True, "back": True}, (r["moveBad"], r["moveNewBad"], r["moveNewOk"], r["moveUndone"]))
+        check("changing the sex of a mouse in a female cage to male is refused with the warning; the mouse keeps its sex", "female cage" in r["editBad"]["err"] and r["editBad"]["sex"] == "F" and r["editBad"]["open"], r["editBad"])
         # --- N: the page order (Rack, Cages, Breeding, Archive); the Cages page's "Next 21 days" panel on / off (remembered per computer); the Export ET window for the sticker printer
         r = run_js(window, """
             const S = MH.app.S, sleep = ms => new Promise(r => setTimeout(r, ms)), shown = () => getComputedStyle(document.getElementById('right')).display !== 'none', ncols = () => getComputedStyle(document.querySelector('.layout')).gridTemplateColumns.split(' ').length;
