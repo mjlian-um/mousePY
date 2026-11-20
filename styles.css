@@ -150,6 +150,7 @@ button.mini.toggle.on{background:var(--accent);border-color:var(--accent);color:
 .mi-par{padding:4px 0;border-bottom:1px solid var(--line);font-size:13px} .mi-lbl{display:inline-block;width:54px;color:var(--muted)}
 .mi-sub{display:block;color:var(--muted);font-size:12px;line-height:1.35}
 .mi-par .mi-lbl + .lnk,.mi-par .mi-lbl + span{margin-left:0}
+.mi-pop{min-width:340px;max-height:70vh;overflow:auto}   /* a mouse's info card in a window (the parent links of the Cages page) */
 .mi-recs{font-size:12px;font-variant-numeric:tabular-nums;white-space:pre-wrap} .mi-acts{margin-top:14px}
 
 /* ---------- Rack tab ---------- */

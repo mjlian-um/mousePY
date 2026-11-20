@@ -45,7 +45,7 @@ Litter: DOB, count, mother, father, notes.
 | *(new, not in MouseJ)* **⚖ Weigh on the Mac trackpad**: weigh a cage's mice one after the other, each reading goes into the mouse's weight records with date + time; also from a dam's weight log on the Breeding tab | ✅ code + simulated tests · ⏳ not yet tried on a real Mac |
 | **Inject** (name + color, "wean pups before injecting") | ⏳ (records editable in Record window now) |
 | **Reminder** per mouse (embryonic/postnatal day N, add to calendar) | ⏳ |
-| Mother / father links, mouse detail window | ✅ columns · ⏳ clickable links |
+| Mother / father links, mouse detail window | ✅ columns, and the ear tags are clickable links (Cages page: opens the parent's info card in a window; Archive page: the card on the right) |
 
 ## Views / flags / reminders
 | MouseJ | mousePY |

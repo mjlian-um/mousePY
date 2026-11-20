@@ -653,6 +653,34 @@ def run(window, api):
               "male cage" in r["moveBad"]["err"] and r["moveBad"]["stays"] and r["moveBad"]["open"] and "Not allowed" in r["moveBad"]["err"] and "male cage" in r["moveNewBad"]["err"] and not r["moveNewBad"]["made"] and r["moveNewBad"]["stays"]
               and r["moveNewOk"] == {"made": True, "moved": True, "open": False} and r["moveUndone"] == {"gone": True, "back": True}, (r["moveBad"], r["moveNewBad"], r["moveNewOk"], r["moveUndone"]))
         check("changing the sex of a mouse in a female cage to male is refused with the warning; the mouse keeps its sex", "female cage" in r["editBad"]["err"] and r["editBad"]["sex"] == "F" and r["editBad"]["open"], r["editBad"])
+        # --- U: Cages page — the ear tag in a mouse's Mother / Father column is a link to that parent's info card (a window: walk up the family tree, ← back, Open cage); a tag that matches nobody stays plain text
+        r = run_js(window, """
+            const S = MH.app.S, O = MH.ops, I = MH.info, sleep = ms => new Promise(r => setTimeout(r, ms));
+            const tab = t => { document.querySelector('.tabs button[data-tab=' + t + ']').click(); return sleep(400); };
+            const top = () => [...document.querySelectorAll('.overlay')].pop(), btn = (root, t) => [...root.querySelectorAll('button')].find(b => b.textContent === t);
+            S.strain = null; S.q = ''; document.getElementById('q').value = ''; S.types.clear();
+            const mice = S.colony.cages.flatMap(c => c.mice.map(m => ({ c, m })));
+            const dam = mice.find(x => x.m.sex === 'F' && x.m.tag), gran = mice.find(x => x.m.sex === 'F' && x.m.tag && x.m !== dam.m && x.m.tag !== dam.m.tag), kid = mice.find(x => x.m.tag && x.m !== dam.m && x.m !== gran.m && x.c !== dam.c);
+            R.setup = !!dam && !!gran && !!kid;
+            const keep = { k: [kid.m.motherTag, kid.m.motherUid, kid.m.fatherTag, kid.m.fatherUid], d: [dam.m.motherTag, dam.m.motherUid] };
+            kid.m.motherTag = dam.m.tag; kid.m.motherUid = dam.m.uid; kid.m.fatherTag = 'NOBODY99'; kid.m.fatherUid = ''; dam.m.motherTag = gran.m.tag; dam.m.motherUid = gran.m.uid;
+            S.open.clear(); S.open.add(kid.c.id); await tab('cages');
+            const cell = i => { const tr = [...document.querySelectorAll('[data-cage="' + CSS.escape(kid.c.id) + '"] .detail table.tbl tbody tr')].find(t => t.children[1].textContent === kid.m.tag && t.children[8].textContent.includes(dam.m.tag)); return tr ? tr.children[i] : null; };
+            const mc = cell(8), fc = cell(9);
+            R.cells = { mother: { btn: !!mc.querySelector('button.lnk'), text: mc.textContent }, father: { btn: !!fc.querySelector('button.lnk'), text: fc.textContent, title: fc.title } };
+            mc.querySelector('button.lnk').click(); await sleep(300);
+            let ov = top(); const tagOf = () => ov.querySelector('.mi-tag').textContent;
+            R.card = { open: !!ov, tag: tagOf(), want: '#' + dam.m.tag, head: ov.querySelector('.minfo h2.sec').textContent, backBtn: !!btn(ov, '← back'), openCage: !!btn(ov, 'Open cage'), parents: ov.querySelector('.mi-sec').textContent.replace(/\\s+/g, ' ') };
+            ov.querySelector('.mi-par button.lnk').click(); await sleep(300); R.up = { tag: tagOf(), want: '#' + gran.m.tag, back: [...ov.querySelectorAll('button')].some(b => b.textContent.startsWith('← back to #' + dam.m.tag)), stillOne: document.querySelectorAll('.overlay').length };
+            [...ov.querySelectorAll('button')].find(b => b.textContent.startsWith('← back')).click(); await sleep(300); R.back = { tag: tagOf() };
+            R.archiveCard = I.current();   // the Archive page's own card is not touched
+            btn(ov, 'Open cage').click(); await sleep(400); R.opened = { closed: !top(), tab: S.tab, open: S.open.has(dam.c.id) };
+            [kid.m.motherTag, kid.m.motherUid, kid.m.fatherTag, kid.m.fatherUid] = keep.k; [dam.m.motherTag, dam.m.motherUid] = keep.d; MH.app.renderAll(); await sleep(200);""", timeout=90)
+        check("Cages page: in a mouse's Mother / Father columns the ear tag of a parent that exists is a link (button); a tag that matches nobody stays plain text with a tooltip",
+              r["setup"] and r["cells"]["mother"]["btn"] and r["cells"]["father"] == {"btn": False, "text": "NOBODY99", "title": r["cells"]["father"]["title"]} and "not in the data" in r["cells"]["father"]["title"], r["cells"])
+        check("clicking the mother's tag opens her info card in a window (her tag, her parents, Open cage); a link inside walks up to her own mother and ← back returns; the Archive page's own card is untouched",
+              r["card"]["open"] and r["card"]["tag"] == r["card"]["want"] and r["card"]["head"] == "Mouse info" and not r["card"]["backBtn"] and r["card"]["openCage"] and r["up"]["tag"] == r["up"]["want"] and r["up"]["back"] and r["up"]["stillOne"] == 1 and r["back"]["tag"] == r["card"]["want"] and r["archiveCard"] == "", r)
+        check("‘Open cage’ in that window closes it and opens the parent's cage on the Cages page", r["opened"] == {"closed": True, "tab": "cages", "open": True}, r["opened"])
         # --- N: the page order (Rack, Cages, Breeding, Archive); the Cages page's "Next 21 days" panel on / off (remembered per computer); the Export ET window for the sticker printer
         r = run_js(window, """
             const S = MH.app.S, sleep = ms => new Promise(r => setTimeout(r, ms)), shown = () => getComputedStyle(document.getElementById('right')).display !== 'none', ncols = () => getComputedStyle(document.querySelector('.layout')).gridTemplateColumns.split(' ').length;

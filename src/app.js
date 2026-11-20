@@ -1,7 +1,7 @@
 "use strict";
 /* mousePY UI — cage-centric. One compact row per cage; expand a cage to see/act on its mice. Archive tab = sacrificed list. */
 (function (MH) {
-  const D = MH.dates, B = MH.breeding, O = MH.ops, F = MH.forms, { h, download, confirmBox } = MH.dom;
+  const D = MH.dates, B = MH.breeding, O = MH.ops, F = MH.forms, { h, download, confirmBox, overlay } = MH.dom;
   const $ = s => document.querySelector(s);
 
   const TYPES = [
@@ -162,6 +162,23 @@
     return el;
   }
 
+  /* A mouse's info card in a window of its own (the same card as on the Archive page: parents, offspring, records). Click a parent in it to walk up the family tree,
+     ← back to return, Open cage to go to the cage. It has its own state, so the Archive page's card is not disturbed. */
+  function showMouseInfo(uid) {
+    const state = MH.info.newState(() => draw()); let holder, close;
+    const draw = () => { holder.innerHTML = ""; MH.info.render(holder, S.colony, acts, state); };
+    const acts = { openCage: id => { close(); goToCage(id); }, restore: u => F.restoreSac(S, [u], (m, o) => { after(m, o); draw(); }), edit: u => F.editSac(S, u, (m, o) => { after(m, o); draw(); }) };
+    close = overlay(null, (box, cl) => { holder = h("div", { class: "mi-pop" }); box.append(holder, h("div", { class: "form-btns" }, h("button", { onclick: cl }, "Close"))); }, { wide: true });
+    MH.info.show(uid, false, state);
+  }
+  /* Mother / Father cell: the ear tag is a link to that parent's info card. The parent is found by the family-tree id, else by an unambiguous ear tag; a tag that matches
+     nobody (deleted, never entered, or shared by several mice) stays plain text. `hash`: write "#" before the tag (the litters table does). */
+  function parentCell(child, which, hash) {
+    const tag = child[which + "Tag"] || "", p = MH.info.parent(S.colony, child, which), text = tag ? (hash ? "#" : "") + tag : (p ? "(no ID)" : (hash ? "—" : ""));
+    if (!p) return h("td", { title: tag ? "not in the data (deleted, never entered, or the ear tag is shared by several mice)" : "" }, text);
+    return h("td", null, h("button", { class: "lnk", title: `Show ${which === "mother" ? "her" : "his"} info${p.kind === "sacrificed" ? " (sacrificed)" : ""}`, onclick: ev => { ev.stopPropagation(); showMouseInfo(p.m.uid); } }, text));
+  }
+
   function detailEl(c) {
     const col = S.colony, d = h("div", { class: "detail" });
     d.append(h("div", { class: "bar" },
@@ -203,7 +220,7 @@
           return h("tr", { class: S.sel.has(m.uid) ? "sel" : "" }, h("td", null, cb), h("td", null, m.tag || "—"), h("td", null, sexSym(m.sex)), h("td", null, m.dob),
             h("td", null, D.ageMW(m.dob)), h("td", { class: "wt", title: F.lastWeight(m) ? "latest of " + m.weightRecords.length + " weight record(s) — see Records" : "no weight recorded" }, F.lastWeight(m).split(" · ")[0] || "—"),
             h("td", null, m.genotype), h("td", null, m.fur),
-            h("td", null, m.motherTag), h("td", null, m.fatherTag), status,
+            parentCell(m, "mother"), parentCell(m, "father"), status,
             h("td", null, h("button", { class: "mini", title: "mating / weight / injection records", onclick: () => F.records(S, m.uid, after) }, "Records")));
         }))));
     } else d.append(h("div", { class: "muted small" }, "No mice in this cage. Use “+ Mouse” or Move mice here from another cage."));
@@ -213,7 +230,7 @@
       h("tbody", null, matings.flatMap(m => m.matings.map(r => h("tr", null, h("td", null, "#" + (m.tag || "—")), h("td", null, r.date), h("td", null, r.partners.map(p => "#" + p).join(", ") || "—"), h("td", null, r.hasPlug ? "plug" : "")))))));
     if (c.litters.length) d.append(h("h4", null, "Litters"), h("table", { class: "tbl" }, h("thead", null, h("tr", null, ["DOB", "Pups", "Mother", "Father", "Wean (P21)", ""].map(x => h("th", null, x)))),
       h("tbody", null, c.litters.map(raw => { const l = B.litterInfo(raw);
-        return h("tr", null, h("td", null, l.dob), h("td", null, l.count || "?"), h("td", null, raw.motherTag ? "#" + raw.motherTag : "—"), h("td", null, raw.fatherTag ? "#" + raw.fatherTag : "—"),
+        return h("tr", null, h("td", null, l.dob), h("td", null, l.count || "?"), parentCell(raw, "mother", true), parentCell(raw, "father", true),
           h("td", null, `${l.wean} (${l.daysToWean >= 0 ? "in " + l.daysToWean + " d" : -l.daysToWean + " d overdue"})`),
           h("td", { class: "acts" }, h("button", { class: "mini primary", onclick: () => F.wean(S, c.id, raw.uid, after) }, "Wean"),
             h("button", { class: "mini", onclick: () => F.sacLitter(S, c.id, raw.uid, after) }, "Sac"), h("button", { class: "mini", onclick: () => F.editLitter(S, c.id, raw.uid, after) }, "Edit"),

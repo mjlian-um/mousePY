@@ -28,7 +28,7 @@ python packaging/build.py --test --package
 ```
 * Windows: `dist\mousePY\mousePY.exe`, then in `release\`: `mousePY-<ver>-windows-x64.zip`, and `...-setup.exe` if **Inno Setup 6** is installed (jrsoftware.org; the 6.x line, not 7). It installs for your user only with `innosetup-6.7.4.exe /VERYSILENT /CURRENTUSER`, and `build.py` finds it under `%LOCALAPPDATA%\Programs\Inno Setup 6`.
 * Mac: `dist/mousePY.app`, then `release/mousePY-<ver>-macos-<arch>.dmg`. (A Mac app can only be built on a Mac.)
-* `--test` starts the built app's hidden-window self-test. With `MOUSEPY_TEST_MSJ=<path to your .msj>` it is the full 144-check test; without it, a short check that the page and Python bridge come up.
+* `--test` starts the built app's hidden-window self-test. With `MOUSEPY_TEST_MSJ=<path to your .msj>` it is the full 147-check test; without it, a short check that the page and Python bridge come up.
 * `--console` makes a build that keeps a text window, for when a build will not start.
 
 ## The installer in the repository (`installer/`)
@@ -49,7 +49,7 @@ If a computer still shows an old icon: sign out and in (or restart Explorer: Tas
 
 ## Making a release (what the lab downloads)
 1. `VERSION` in `host/app.py` is raised by one step with every change (one working session): 0.9 → 0.10 → 0.11 → 0.12 … (1.0 only when you say so) It shows in the app's header and window title, and in the installer's name. Commit, push.
-2. `git tag v0.11` (the current version) then `git push origin v0.11`.
+2. `git tag v0.12` (the current version) then `git push origin v0.12`.
 3. GitHub → *Actions* → *Build apps* builds both systems (a few minutes). The files appear as a **draft** release (visible only to you); read the notes, then **Publish release**.
 4. You can also run it without a tag: *Actions → Build apps → Run workflow*; the files are then under *Artifacts* of that run.
 

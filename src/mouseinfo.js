@@ -43,13 +43,15 @@
   }
 
   /* ---------- state ---------- */
+  /* `st` is the Archive page's card; a window (the parent link in a cage) makes its own state with newState(), so the two never disturb each other */
+  const newState = onChange => ({ uid: "", back: [], onChange: onChange || null });
   const current = () => st.uid;
-  function show(uid, keepBack) {
-    if (keepBack && st.uid && st.uid !== uid) st.back.push(st.uid); else if (!keepBack) st.back = [];
-    st.uid = uid || ""; if (st.onChange) st.onChange();
+  function show(uid, keepBack, S0 = st) {
+    if (keepBack && S0.uid && S0.uid !== uid) S0.back.push(S0.uid); else if (!keepBack) S0.back = [];
+    S0.uid = uid || ""; if (S0.onChange) S0.onChange();
   }
-  function back() { const u = st.back.pop(); if (u) { st.uid = u; if (st.onChange) st.onChange(); } }
-  function reset() { st.uid = ""; st.back = []; }
+  function back(S0 = st) { const u = S0.back.pop(); if (u) { S0.uid = u; if (S0.onChange) S0.onChange(); } }
+  function reset(S0 = st) { S0.uid = ""; S0.back = []; }
 
   /* ---------- drawing ---------- */
   const status = r => (r.kind === "sacrificed" ? `sacrificed ${r.m.sacDate || "?"}${r.m.cage ? ` (cage ${r.m.cage})` : ""}` : `alive in cage ${r.cage ? r.cage.id : "?"}`);
@@ -57,10 +59,10 @@
   const link = (text, fn, title) => h("button", { class: "lnk", title, onclick: ev => { ev.stopPropagation(); fn(); } }, text);
 
   /* one parent line: the tag is a link to that parent's own card */
-  function parentEl(label, p, tag) {
+  function parentEl(label, p, tag, go) {
     const row = h("div", { class: "mi-par" }, h("span", { class: "mi-lbl" }, label));
     if (p) {
-      row.append(link(`#${p.m.tag || "—"} ${sexSym(p.m.sex)}`, () => show(p.m.uid, true), "show this mouse's card"),
+      row.append(link(`#${p.m.tag || "—"} ${sexSym(p.m.sex)}`, () => go(p.m.uid), "show this mouse's card"),
         h("span", { class: "mi-sub" }, [p.m.genotype, ageOf(p), status(p)].filter(Boolean).join(" · ") + (p.via === "tag" ? " · matched by ear tag" : "")));
     } else if (tag) row.append(h("span", null, `#${tag}`), h("span", { class: "mi-sub" }, "not in the data (deleted, or never entered)"));
     else row.append(h("span", { class: "muted" }, "—"));
@@ -73,21 +75,21 @@
   }
 
   /* the panel for the Archive tab (into `r`, the right-hand column). acts = {restore(uid), edit(uid), openCage(id)} */
-  function render(r, col, acts) {
-    const p = st.uid ? profile(col, st.uid) : null;
-    if (!p) { if (st.uid) st.uid = ""; r.append(h("h2", { class: "sec" }, "Mouse info"), h("div", { class: "muted small" }, "Click a row in the list to see more about that mouse — mother, father, offspring and records. Click a parent to follow the family tree.")); return; }
+  function render(r, col, acts, S0 = st) {
+    const go = uid => show(uid, true, S0), p = S0.uid ? profile(col, S0.uid) : null;
+    if (!p) { if (S0.uid) S0.uid = ""; r.append(h("h2", { class: "sec" }, "Mouse info"), h("div", { class: "muted small" }, "Click a row in the list to see more about that mouse — mother, father, offspring and records. Click a parent to follow the family tree.")); return; }
     const { rec } = p, m = rec.m, dead = rec.kind === "sacrificed";
     const box = h("div", { class: "minfo" }, h("h2", { class: "sec" }, "Mouse info"));
-    if (st.back.length) { const prev = find(col, st.back[st.back.length - 1]); box.append(h("button", { class: "mini", onclick: back }, `← back${prev ? " to #" + (prev.m.tag || "—") : ""}`)); }
+    if (S0.back.length) { const prev = find(col, S0.back[S0.back.length - 1]); box.append(h("button", { class: "mini", onclick: () => back(S0) }, `← back${prev ? " to #" + (prev.m.tag || "—") : ""}`)); }
     box.append(h("div", { class: "mi-head" }, h("span", { class: "mi-tag" }, `#${m.tag || "—"}`), h("span", { class: "mi-sex" }, sexSym(m.sex)), h("span", { class: "mi-st " + (dead ? "sac" : "alive") }, dead ? `Sacrificed ${m.sacDate || "?"}` : "Alive")));
     const kv = (k, v) => (v ? [h("dt", null, k), h("dd", null, v)] : []);
     box.append(h("dl", { class: "mi-kv" }, kv("Mouseline", m.strain), kv("Genotype", m.genotype), kv("Fur", m.fur), kv("DOB", m.dob ? `${m.dob}${ageOf(rec) ? "  ·  " + ageOf(rec) : ""}` : ""),
       kv(dead ? "Cage when sacrificed" : "Cage", dead ? (m.cage || "") : (rec.cage ? rec.cage.id : "")), kv("Reason for sac", dead ? m.reason : ""), m.isPregnant ? kv("Pregnant", "yes (when recorded)") : []));
     if (m.notes) box.append(h("div", { class: "note" }, m.notes));
-    box.append(h("div", { class: "mi-sec" }, h("h4", null, "Parents"), parentEl("Mother", p.mother, p.motherTag), parentEl("Father", p.father, p.fatherTag)));
+    box.append(h("div", { class: "mi-sec" }, h("h4", null, "Parents"), parentEl("Mother", p.mother, p.motherTag, go), parentEl("Father", p.father, p.fatherTag, go)));
     if (p.kids.length || p.litters.length) {
       box.append(h("div", { class: "mi-sec" }, h("h4", null, `Offspring (${p.kids.length}${p.litters.length ? ` + ${p.litters.reduce((a, x) => a + (x.l.count || 0), 0)} pups not weaned` : ""})`),
-        p.kids.slice(0, 30).map(k => h("div", { class: "mi-par" }, link(`#${k.m.tag || "—"} ${sexSym(k.m.sex)}`, () => show(k.m.uid, true), "show this mouse's card"), h("span", { class: "mi-sub" }, [k.m.dob, status(k)].filter(Boolean).join(" · ")))),
+        p.kids.slice(0, 30).map(k => h("div", { class: "mi-par" }, link(`#${k.m.tag || "—"} ${sexSym(k.m.sex)}`, () => go(k.m.uid), "show this mouse's card"), h("span", { class: "mi-sub" }, [k.m.dob, status(k)].filter(Boolean).join(" · ")))),
         p.kids.length > 30 ? h("div", { class: "muted small" }, `… and ${p.kids.length - 30} more`) : null));
     }
     box.append(...[recordsEl("Matings", m.matings, x => `${x.date}  ·  with ${(x.partners || []).map(t => "#" + t).join(", ") || "—"}${x.hasPlug ? "  ·  plug" : ""}`),
@@ -100,5 +102,5 @@
     box.append(bar); r.append(box);
   }
 
-  MH.info = { find, parent, offspring, profile, show, back, reset, current, render, state: st };
+  MH.info = { find, parent, offspring, profile, show, back, reset, current, render, newState, state: st };
 })(window.MH = window.MH || {});
