@@ -619,9 +619,20 @@ def run(window, api):
             // moving a mouse into a cage of the other sex, and into a NEW cage whose letters say so
             const fm = fc.mice.find(m => m.sex === 'F'); R.moveSetup = { ok: !!fm && !!mc };
             const openMove = async () => { MH.forms.moveMice(S, [fm.uid], MH.app.after); await sleep(250); return top(); };
-            let om = await openMove(); inputOf(om, 'To cage').value = mc.id; btn(om, 'Move').click(); await sleep(250);
+            /* the destination is chosen in steps: the cages of the mouse's own mouseline (step 1), "Other mouselines ▸" (step 2), the cages of the one you pick (step 3) */
+            const stepTxt = w => [...w.querySelectorAll('.dr-item')].map(b => b.firstChild.textContent), stepNo = w => (w.querySelector('.dr-step') || {}).textContent;
+            const pickCage = async (o, id) => {
+              const w = o.querySelector('.dr'), cgx = O.cageById(S.colony, id), st = {}; w.querySelector('.dr-btn').click(); await sleep(100);
+              const items = () => [...w.querySelectorAll('.dr-item')], byText = t => items().find(b => b.firstChild.textContent === t), byId = () => items().find(b => b.firstChild.textContent.startsWith(id + ' — '));
+              st.step1 = stepNo(w); st.fcId = fc.id; st.dest = id; st.ids1 = stepTxt(w).filter(t => t.includes(' — ')).map(t => t.split(' — ')[0]); st.has2 = !!byText('Other mouselines ▸'); st.none = stepTxt(w)[0];
+              st.homeOnly = st.ids1.every(i => O.cageById(S.colony, i).strain === fc.strain);
+              let it = byId();
+              if (!it) { byText('Other mouselines ▸').click(); await sleep(80); st.step2 = stepNo(w); st.strains2 = stepTxt(w); byText(cgx.strain).click(); await sleep(80); st.step3 = stepNo(w); st.ids3 = stepTxt(w).filter(t => t.includes(' — ')).map(t => t.split(' — ')[0]); st.only3 = st.ids3.every(i => O.cageById(S.colony, i).strain === cgx.strain); it = byId(); }
+              it.click(); await sleep(80); st.btn = w.querySelector('.dr-btn').textContent; return st;
+            };
+            let om = await openMove(); R.moveSteps = await pickCage(om, mc.id); btn(om, 'Move').click(); await sleep(250);
             R.moveBad = { err: om.querySelector('.form-err').textContent, stays: O.locate(S.colony, fm.uid).cage.id === fc.id, open: !!top() };
-            inputOf(om, 'To cage').value = ''; inputOf(om, '…or a new cage ID').value = 'M_99999-99955'; btn(om, 'Move').click(); await sleep(250);
+            inputOf(om, '…or a new cage ID').value = 'M_99999-99955'; btn(om, 'Move').click(); await sleep(250);
             R.moveNewBad = { err: om.querySelector('.form-err').textContent, made: !!O.cageById(S.colony, 'M_99999-99955'), stays: O.locate(S.colony, fm.uid).cage.id === fc.id };
             inputOf(om, '…or a new cage ID').value = 'F_99999-99955'; btn(om, 'Move').click(); await sleep(400);
             R.moveNewOk = { made: !!O.cageById(S.colony, 'F_99999-99955'), moved: O.locate(S.colony, fm.uid).cage.id === 'F_99999-99955', open: !!top() }; MH.app.undo(); await sleep(300);
@@ -653,6 +664,10 @@ def run(window, api):
               "male cage" in r["moveBad"]["err"] and r["moveBad"]["stays"] and r["moveBad"]["open"] and "Not allowed" in r["moveBad"]["err"] and "male cage" in r["moveNewBad"]["err"] and not r["moveNewBad"]["made"] and r["moveNewBad"]["stays"]
               and r["moveNewOk"] == {"made": True, "moved": True, "open": False} and r["moveUndone"] == {"gone": True, "back": True}, (r["moveBad"], r["moveNewBad"], r["moveNewOk"], r["moveUndone"]))
         check("changing the sex of a mouse in a female cage to male is refused with the warning; the mouse keeps its sex", "female cage" in r["editBad"]["err"] and r["editBad"]["sex"] == "F" and r["editBad"]["open"], r["editBad"])
+        ms = r["moveSteps"]
+        check("Move: the destination is chosen in steps — step 1 lists only the cages of the mouse's own mouseline (not its own cage) with ‘— none —’ and ‘Other mouselines ▸’; step 2 the other mouselines; step 3 only the cages of the one picked; the choice shows on the button",
+              ms["step1"] == "1" and ms["has2"] and ms["none"] == "— none —" and ms["homeOnly"] and ms["fcId"] not in ms["ids1"] and ms["btn"].startswith(ms["dest"] + " — ")
+              and (ms["dest"] in ms["ids1"] or (ms.get("step2") == "2" and ms.get("step3") == "3" and ms["only3"] and ms["dest"] in ms["ids3"] and ms["fcId"] not in ms["ids3"] and "◂" in ms["strains2"][0])), ms)
         # --- U: Cages page — the ear tag in a mouse's Mother / Father column is a link to that parent's info card (a window: walk up the family tree, ← back, Open cage); a tag that matches nobody stays plain text
         r = run_js(window, """
             const S = MH.app.S, O = MH.ops, I = MH.info, sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -681,6 +696,172 @@ def run(window, api):
         check("clicking the mother's tag opens her info card in a window (her tag, her parents, Open cage); a link inside walks up to her own mother and ← back returns; the Archive page's own card is untouched",
               r["card"]["open"] and r["card"]["tag"] == r["card"]["want"] and r["card"]["head"] == "Mouse info" and not r["card"]["backBtn"] and r["card"]["openCage"] and r["up"]["tag"] == r["up"]["want"] and r["up"]["back"] and r["up"]["stillOne"] == 1 and r["back"]["tag"] == r["card"]["want"] and r["archiveCard"] == "", r)
         check("‘Open cage’ in that window closes it and opens the parent's cage on the Cages page", r["opened"] == {"closed": True, "tab": "cages", "open": True}, r["opened"])
+        # --- V: 0.13 — the Breeding card's male (picked from a step-wise list, passed over to the plug) is written to the cage page's mating records; Mate takes its partners from the same lists
+        r = run_js(window, """
+            const S = MH.app.S, O = MH.ops, T = MH.tracker, D = MH.dates, sleep = ms => new Promise(r => setTimeout(r, ms));
+            const tab = t => { document.querySelector('.tabs button[data-tab=' + t + ']').click(); return sleep(500); };
+            const top = () => [...document.querySelectorAll('.overlay')].pop(), btn = (root, t) => [...root.querySelectorAll('button')].find(b => b.textContent === t);
+            S.strain = null; S.q = ''; document.getElementById('q').value = ''; S.types.clear(); S.open.clear();
+            const br = T.ensureBreeding(S.colony), ros = () => T.roster(S.colony), yr = D.todayISO().slice(0, 4);
+            const e0 = ros().find(x => x.info && x.info.dam.uid && !x.rec.timed && !x.manual && x.info.cage.mice.some(m => m.sex === 'M' && m.tag));
+            R.setup = !!e0;
+            const uid = e0.info.dam.uid, key = e0.key, cur = () => ros().find(x => x.key === key), dam = () => O.locate(S.colony, uid).mouse;
+            const male = e0.info.cage.mice.find(m => m.sex === 'M' && m.tag);
+            const male2 = S.colony.cages.flatMap(c => c.mice.map(m => ({ c, m }))).find(x => x.m.sex === 'M' && x.m.tag && x.m.uid !== male.uid && x.c.strain === e0.strain);
+            const keepRec = JSON.stringify(e0.rec), keepM = JSON.stringify(dam().matings), n0 = dam().matings.length;
+            Object.assign(cur().rec, { sections: ['male', 'plug'], folded: false, maleIntroDate: '', maleUid: '', maleTag: '', plugDate: '', plugMaleUid: '', plugMaleTag: '' });
+            await tab('breeding');
+            const card = () => [...document.querySelectorAll('.card')].find(c => c.querySelector('.cageno') && c.querySelector('.cageno').firstChild.textContent === e0.short && c.textContent.includes('#' + e0.tag));
+            const sec = k => [...card().querySelectorAll('.sec')].find(s => s.querySelector('h4') && s.querySelector('h4').textContent.toLowerCase().includes(k));
+            const items = root => [...root.querySelectorAll('.dr-item')], itxt = root => items(root).map(b => b.firstChild.textContent);
+            const typeDate = async (k, v) => { const i = sec(k).querySelector('input[placeholder="M/D"]'); i.value = v; i.dispatchEvent(new Event('change')); await sleep(500); };
+            const line = k => (sec(k).querySelector('.mate-line') || { textContent: '' }).textContent, status = () => document.getElementById('status').textContent;
+            const rI = d => dam().matings.find(r => !r.hasPlug && r.date === yr + '-' + d), rP = d => dam().matings.find(r => r.hasPlug && r.date === yr + '-' + d);
+            // 1. the male: a step-wise list, his own cage first
+            sec('male introduced').querySelector('.dr-btn').click(); await sleep(150);
+            let p = sec('male introduced');
+            R.list1 = { step: p.querySelector('.dr-step').textContent, secs: [...p.querySelectorAll('.dr-sec')].map(x => x.textContent), hasMale: itxt(p).some(t => t.startsWith(male.tag + ' — ')), none: itxt(p)[0], next: itxt(p).includes('Other mouselines ▸') };
+            items(p).find(b => b.firstChild.textContent === 'Other mouselines ▸').click(); await sleep(100); R.list2 = p.querySelector('.dr-step').textContent;
+            items(p).find(b => b.firstChild.textContent.startsWith('◂ ')).click(); await sleep(100);
+            items(p).find(b => b.firstChild.textContent.startsWith(male.tag + ' — ')).click(); await sleep(400);
+            R.picked = { uid: cur().rec.maleUid === male.uid, tag: cur().rec.maleTag === male.tag, btn: sec('male introduced').querySelector('.dr-btn').textContent.startsWith(male.tag + ' — '), noWrite: dam().matings.length === n0 };
+            // 2. the day: the mating goes to the cage page
+            await typeDate('male introduced', '12/01');
+            R.intro = { rec: rI('12-01') ? { plug: rI('12-01').hasPlug, partners: rI('12-01').partners, uids: rI('12-01').partnerUids } : null, n: dam().matings.length - n0, status: status(), line: line('male introduced'), recorded: cur().rec.maleRecorded, undo: O.history.undoLabel() };
+            // 3. the plug: the male is passed over; its date goes to the cage page as a plug record
+            R.plugBefore = { label: sec('plug date').querySelector('label.pkf').firstChild.textContent, btn: sec('plug date').querySelector('.dr-btn').textContent.startsWith(male.tag + ' — ') };
+            await typeDate('plug date', '12/03');
+            R.plug = { uids: rP('12-03') ? rP('12-03').partnerUids : null, n: dam().matings.length - n0, line: line('plug date'), own: cur().rec.plugMaleUid, seen: cur().rec.plugSeen };
+            // 4. another male for the plug: the cage's plug record follows, the male put in stays
+            if (male2) {
+              const pp = sec('plug date'); pp.querySelector('.dr-btn').click(); await sleep(150);
+              items(pp).find(b => b.firstChild.textContent.startsWith(male2.m.tag + ' — ')).click(); await sleep(450);
+              R.plug2 = { uids: rP('12-03').partnerUids, own: cur().rec.plugMaleUid === male2.m.uid, label: sec('plug date').querySelector('label.pkf').firstChild.textContent, introKept: rI('12-01').partnerUids };
+            }
+            // 5. a corrected date MOVES the cage's record
+            const nb = dam().matings.length; await typeDate('male introduced', '12/02');
+            R.moved = { n: dam().matings.length - nb, old: !!rI('12-01'), nw: !!rI('12-02'), uids: rI('12-02') ? rI('12-02').partnerUids : null };
+            // 6. clearing the date asks about the cage's record: keep it → ‘use cage data’ brings it back → clear and remove
+            await typeDate('male introduced', ''); let ov = top();
+            R.ask = { title: ov ? ov.querySelector('h3').textContent : '', text: ov ? ov.querySelector('p').textContent : '' };
+            btn(ov, 'Cancel').click(); await sleep(250);
+            R.kept = { cage: !!rI('12-02'), card: cur().rec.maleIntroDate, line: line('male introduced') };
+            const use = [...sec('male introduced').querySelectorAll('button')].find(b => b.textContent === 'use cage data'); R.useBtn = !!use;
+            if (use) { use.click(); await sleep(300); }
+            R.used = { card: cur().rec.maleIntroDate === yr + '-12-02', uid: cur().rec.maleUid === male.uid, line: line('male introduced'), cageN: dam().matings.length - nb };
+            await typeDate('male introduced', ''); ov = top(); btn(ov, 'Remove from cage').click(); await sleep(400);
+            R.removed = { cage: !!rI('12-02'), card: cur().rec.maleIntroDate, status: status(), top: !!top() };
+            // 7. every write was one undo step: intro added, plug added, (plug male changed), date moved, record removed
+            const steps = 4 + (male2 ? 1 : 0); for (let i = 0; i < steps; i++) { MH.app.undo(); await sleep(150); }
+            R.undone = { same: JSON.stringify(dam().matings) === keepM, steps };
+            br.dams[key] = JSON.parse(keepRec);
+            // 8. Mate: the ticked female is filled in; the male comes from the same step-wise list
+            await tab('cages');
+            MH.forms.mate(S, [uid], MH.app.after); await sleep(300); const mo = top();
+            R.mateOpen = { labels: [...mo.querySelectorAll('.fld')].map(l => l.firstChild.textContent).slice(0, 4), chips: [...mo.querySelectorAll('.pk-chips')].map(x => x.textContent) };
+            btn(mo, 'Record mating').click(); await sleep(250); R.mateNoMale = mo.querySelector('.form-err').textContent;
+            const mw = mo.querySelectorAll('.pk')[1]; mw.querySelector('.dr-btn').click(); await sleep(150);
+            R.mateList = { step: mw.querySelector('.dr-step').textContent, secs: [...mw.querySelectorAll('.dr-sec')].map(x => x.textContent), next: itxt(mw).includes('Other mouselines ▸') };
+            items(mw).find(b => b.firstChild.textContent.startsWith(male.tag + ' — ')).click(); await sleep(150);
+            R.mateChip = mw.querySelector('.pk-chips').textContent;
+            btn(mo, 'Record mating').click(); await sleep(450);
+            const nm = dam().matings.find(r => r.date === D.todayISO() && !r.hasPlug && r.partnerUids.includes(male.uid));
+            R.mateDone = { rec: !!nm, n: dam().matings.length - n0, closed: !top(), status: status() };
+            MH.app.undo(); await sleep(250); R.mateUndone = JSON.stringify(dam().matings) === keepM;
+            MH.app.renderAll(); await sleep(200);""", timeout=120)
+        check("Breeding card: the male is picked from a step-wise list (step 1: the dam's cage first, then the rest of the mouseline; ‘Other mouselines ▸’ goes to step 2 and ‘◂’ back); nothing is written to the cage until there is a date as well",
+              r["setup"] and r["list1"]["step"] == "1" and r["list1"]["hasMale"] and r["list1"]["none"] == "— none —" and r["list1"]["next"] and "In this cage" in r["list1"]["secs"] and r["list2"] == "2" and all(r["picked"].values()), (r["list1"], r["list2"], r["picked"]))
+        check("typing the day the male was put in writes that mating to the cage page (no plug, the male as partner, tag + uid), ticks ‘recorded’, says so in the status line and shows ✓ under the date; one undo step",
+              r["intro"]["rec"] is not None and r["intro"]["rec"]["plug"] is False and len(r["intro"]["rec"]["partners"]) == 1 and r["intro"]["n"] == 1 and "mating recorded" in r["intro"]["status"] and "✓" in r["intro"]["line"] and r["intro"]["recorded"] and r["intro"]["undo"] == "Record mating", r["intro"])
+        check("Plug date: the male is passed over from ‘Male introduced’ (labelled as such); typing the plug day adds a plug record to the cage with that male, and stage plug+ is on",
+              r["plugBefore"]["btn"] and "the one put in" in r["plugBefore"]["label"] and r["plug"]["uids"] is not None and len(r["plug"]["uids"]) == 1 and r["plug"]["n"] == 2 and "✓" in r["plug"]["line"] and r["plug"]["own"] == "" and r["plug"]["seen"], (r["plugBefore"], r["plug"]))
+        if "plug2" in r:
+            check("another male can be picked for the plug: the cage's plug record follows, the male put in stays, and the label no longer says ‘the one put in’", r["plug2"]["own"] and len(r["plug2"]["uids"]) == 1 and r["plug2"]["uids"] != r["plug2"]["introKept"] and r["plug2"]["label"] == "male", r["plug2"])
+        check("a corrected date moves the cage's record (no second record); clearing the date asks whether to remove the cage's record too — Cancel keeps it and the card offers ‘use cage data’, which brings it back; ‘Remove from cage’ deletes it",
+              r["moved"]["n"] == 0 and not r["moved"]["old"] and r["moved"]["nw"] and "Remove from the cage too" in r["ask"]["title"] and "mating records still have" in r["ask"]["text"] and r["kept"]["cage"] and r["kept"]["card"] == "" and r["useBtn"]
+              and r["used"]["card"] and r["used"]["uid"] and r["used"]["cageN"] == 0 and not r["removed"]["cage"] and r["removed"]["card"] == "" and "removed" in r["removed"]["status"] and not r["removed"]["top"], (r["moved"], r["ask"], r["kept"], r["used"], r["removed"]))
+        check("every write to the cage page was one undo step: undoing them puts the cage's mating records back exactly", r["undone"]["same"], r["undone"])
+        check("Mate: the dialog has Female(s) and Male(s) (the ticked mouse is filled in), refuses a missing male, takes the male from the same step-wise list and records the mating (one undo step)",
+              r["mateOpen"]["labels"][:2] == ["Female(s) *", "Male(s) *"] and "♀" in r["mateOpen"]["chips"][0] and r["mateOpen"]["chips"][1] == "none chosen" and "Male(s) is required" in r["mateNoMale"] and r["mateList"]["step"] == "1" and r["mateList"]["next"] and "In this cage" in r["mateList"]["secs"]
+              and "♂" in r["mateChip"] and r["mateDone"]["rec"] and r["mateDone"]["n"] == 1 and r["mateDone"]["closed"] and r["mateUndone"], (r["mateOpen"], r["mateNoMale"], r["mateList"], r["mateChip"], r["mateDone"], r["mateUndone"]))
+        # --- W: 0.14 — the father of new pups: pre-filled from the dam's latest mating record; a ⚠ when that record is more than 20 days from the DOB ("father is correct" turns it off); the Breeding card's "add litter to cage" has the same father list
+        r = run_js(window, """
+            const S = MH.app.S, O = MH.ops, T = MH.tracker, D = MH.dates, P = MH.pick, sleep = ms => new Promise(r => setTimeout(r, ms));
+            const top = () => [...document.querySelectorAll('.overlay')].pop(), btn = (root, t) => [...root.querySelectorAll('button')].find(b => b.textContent === t);
+            const items = root => [...root.querySelectorAll('.dr-item')], today = D.todayISO(), ago = n => D.addDays(today, -n);
+            S.strain = null; S.q = ''; document.getElementById('q').value = ''; S.types.clear(); S.open.clear();
+            const tagged = st => P.candidates(S.colony, { sex: 'M', strain: st }).filter(x => x.tag);
+            const cg = S.colony.cages.find(c => c.type === 'breeding' && c.mice.filter(m => m.sex === 'F').length === 1 && c.mice.some(m => m.sex === 'M' && m.tag) && tagged(c.strain).length >= 2);
+            R.setup = !!cg;
+            const cage = () => O.cageById(S.colony, cg.id), duid = cg.mice.find(m => m.sex === 'F').uid, dam = () => O.locate(S.colony, duid).mouse;
+            const male = cg.mice.find(m => m.sex === 'M' && m.tag), male2 = tagged(cg.strain).find(x => x.uid !== male.uid);
+            const keepM = JSON.stringify(dam().matings), n0 = cage().litters.length, mk = (d, m, plug) => ({ date: d, hasPlug: !!plug, partners: [m.tag], partnerUids: [m.uid] });
+            const open = async () => { MH.forms.newPups(S, cg.id, MH.app.after); await sleep(300); return top(); };
+            const warnOf = ov => { const w = ov.querySelector('.father-warn'); return { shown: !!w && !w.hidden, text: w ? w.querySelector('.fw-txt').textContent : '', ok: !!w && w.classList.contains('ok') }; };
+            const fatherBtn = ov => ov.querySelector('.dr-btn').textContent;
+            const setDob = async (ov, iso) => { const i = ov.querySelector('input[type=date]'); i.value = iso; i.dispatchEvent(new Event('input')); await sleep(80); };
+            const pick = async (ov, who) => { ov.querySelector('.dr-btn').click(); await sleep(120); items(ov).find(b => b.firstChild.textContent.startsWith(who.tag + ' — ')).click(); await sleep(150); };
+            // 1. the Cages page: her only mating record is 30 days old
+            dam().matings = [mk(ago(30), male)];
+            let ov = await open();
+            R.a1 = { btn: fatherBtn(ov).startsWith(male.tag + ' — '), w: warnOf(ov), md: D.fmtMD(ago(30)), hint: ov.textContent.includes('Taken from her latest mating') };
+            const chk = ov.querySelector('.father-warn input[type=checkbox]'); chk.click(); await sleep(80); R.a2 = warnOf(ov); chk.click(); await sleep(80); R.a2b = warnOf(ov);
+            await setDob(ov, D.addDays(ago(30), 20)); R.a3 = warnOf(ov).shown;
+            await setDob(ov, D.addDays(ago(30), 21)); R.a4 = warnOf(ov).text;
+            await setDob(ov, D.addDays(ago(30), -21)); R.a4b = warnOf(ov).text;
+            await setDob(ov, today);
+            await pick(ov, male2); R.a5 = { shown: warnOf(ov).shown, btn: fatherBtn(ov).startsWith(male2.tag + ' — ') };
+            await pick(ov, male); R.a5b = warnOf(ov).shown;
+            btn(ov, 'Cancel').click(); await sleep(200); R.a6 = { closed: !top(), same: cage().litters.length === n0 };
+            // 2. the warning does not block: the litter is added with the suggested father (one undo step)
+            ov = await open(); ov.querySelector('input[type=number]').value = '3'; btn(ov, 'Add pups').click(); await sleep(400);
+            const L = cage().litters[cage().litters.length - 1];
+            R.a7 = { closed: !top(), added: cage().litters.length - n0, father: !!L && L.fatherUid === male.uid && L.fatherTag === male.tag, undo: O.history.undoLabel() };
+            MH.app.undo(); await sleep(250); R.a7u = cage().litters.length === n0;
+            // 3. a recent latest record: no ⚠, and the LATEST record's male is the suggestion; no record at all: no father, no ⚠
+            dam().matings = [mk(ago(30), male), mk(ago(5), male2, true)];
+            ov = await open(); R.b = { btn: fatherBtn(ov).startsWith(male2.tag + ' — '), shown: warnOf(ov).shown }; btn(ov, 'Cancel').click(); await sleep(200);
+            dam().matings = [];
+            ov = await open(); R.b0 = { btn: fatherBtn(ov).includes('choose a male'), shown: warnOf(ov).shown, hint: ov.textContent.includes('Pick from the colony') }; btn(ov, 'Cancel').click(); await sleep(200);
+            dam().matings = JSON.parse(keepM);
+            // 4. the Breeding card: a DOB typed on a card whose cage has no litter → "add litter to cage" now asks WHICH father (pre-set, ⚠ when old)
+            S.tab = 'breeding'; MH.app.renderAll(); await sleep(300);
+            const ent = T.roster(S.colony).find(x => !x.gone && x.info && x.info.dam.uid && !x.manual && !x.rec.timed && !x.info.dam.litter && !x.info.cage.litters.length && x.tag && tagged(x.strain).length >= 2);
+            R.cardSetup = !!ent;
+            const euid = ent.info.dam.uid, edam = () => O.locate(S.colony, euid).mouse, keepE = JSON.stringify(edam().matings), brs = T.ensureBreeding(S.colony), keepRec = JSON.stringify(ent.rec);
+            const mA = tagged(ent.strain)[0], mB = tagged(ent.strain)[1], ec = () => O.cageById(S.colony, ent.cageId);
+            edam().matings = [mk(ago(30), mA)];
+            const cardOf = e => [...document.querySelectorAll('#main .card')].find(c => c.querySelector('.cageno').firstChild.textContent === e.short && c.querySelector('.tag').textContent.startsWith('#' + e.tag));
+            const warnBar = () => { const c = cardOf(ent); return c ? c.querySelector('.warn') : null; };
+            const typeDob = async () => { const f = [...cardOf(ent).querySelectorAll('label.fld')].find(l => l.textContent.startsWith('DOB')).querySelector('input'), p = today.split('-'); f.value = (+p[1]) + '/' + (+p[2]) + '/' + p[0].slice(2); f.dispatchEvent(new Event('change')); await sleep(300); };
+            const resetCard = async () => { Object.assign(ent.rec, { sections: ['pups'], folded: false, pupsDob: '', pupsBorn: '', pupsCurrent: '' }); ent.rec.src.pups = ''; S.tab = 'breeding'; MH.app.renderAll(); await sleep(400); };
+            await resetCard(); await typeDob(); btn(warnBar(), 'add litter to cage').click(); await sleep(250); let o2 = top();
+            R.c1 = { title: o2.querySelector('h3').textContent, intro: o2.querySelector('p').textContent, btn: fatherBtn(o2).startsWith(mA.tag + ' — '), w: warnOf(o2), md: D.fmtMD(ago(30)) };
+            o2.querySelector('.father-warn input[type=checkbox]').click(); await sleep(80); R.c2 = warnOf(o2);
+            await pick(o2, mB); R.c3 = { btn: fatherBtn(o2).startsWith(mB.tag + ' — '), shown: warnOf(o2).shown };
+            btn(o2, 'Add litter').click(); await sleep(400);
+            const EL = ec().litters[0];
+            R.c4 = { n: ec().litters.length, father: !!EL && EL.fatherUid === mB.uid && EL.fatherTag === mB.tag, closed: !top(), undo: O.history.undoLabel() };
+            MH.app.undo(); await sleep(250); await resetCard(); await typeDob();   // the undo made the card follow the cage (no litter there any more → pups cleared): type the DOB again
+            btn(warnBar(), 'add litter to cage').click(); await sleep(250); o2 = top(); btn(o2, 'Add litter').click(); await sleep(400);
+            const EL2 = ec().litters[0]; R.c5 = { n: ec().litters.length, father: !!EL2 && EL2.fatherUid === mA.uid };
+            MH.app.undo(); await sleep(250);
+            // put everything back
+            edam().matings = JSON.parse(keepE); brs.dams[ent.key] = JSON.parse(keepRec); dam().matings = JSON.parse(keepM); MH.app.renderAll(); await sleep(300);
+            R.back = { litters: cage().litters.length === n0 && ec().litters.length === 0 };""", timeout=120)
+        check("New pups (Cages page): the father is pre-filled with the first male of her latest mating record (‘Taken from her latest mating’), and when that record is 30 days from the DOB a ⚠ names its date and says so",
+              r["setup"] and r["a1"]["btn"] and r["a1"]["hint"] and r["a1"]["w"]["shown"] and r["a1"]["md"] in r["a1"]["w"]["text"] and "30 days before the DOB" in r["a1"]["w"]["text"] and r["a1"]["w"]["text"].startswith("⚠"), r["a1"])
+        check("the ⚠ follows the DOB field (exactly 20 days: none; 21 days: shown; a record 21 days AFTER the DOB: shown, saying ‘after’); the ‘father is correct’ box turns it off (✓ Father confirmed) and unticking brings it back; choosing another male ends it, choosing the suggested one again brings it back",
+              r["a2"]["ok"] and "✓" in r["a2"]["text"] and not r["a2b"]["ok"] and r["a2b"]["shown"] and r["a3"] is False and "21 days before the DOB" in r["a4"] and "21 days after the DOB" in r["a4b"] and r["a5"] == {"shown": False, "btn": True} and r["a5b"] is True,
+              (r["a2"], r["a2b"], r["a3"], r["a4"], r["a4b"], r["a5"], r["a5b"]))
+        check("the warning never blocks: Cancel adds nothing; ‘Add pups’ with the ⚠ showing creates the litter with the suggested father (tag and link), as one undo step",
+              r["a6"] == {"closed": True, "same": True} and r["a7"] == {"closed": True, "added": 1, "father": True, "undo": "New pups"} and r["a7u"], (r["a6"], r["a7"], r["a7u"]))
+        check("a recent latest record (5 days) gives no ⚠ and its male is the suggestion (the LATEST record, not the first); with no mating record there is no father, no ⚠ and the hint says to pick one",
+              r["b"] == {"btn": True, "shown": False} and r["b0"] == {"btn": True, "shown": False, "hint": True}, (r["b"], r["b0"]))
+        check("Breeding card: ‘add litter to cage’ is now a dialog with the Father list (pre-set to the first male of her latest mating, ⚠ when that is 30 days from the DOB, ‘father is correct’ turns it off); another male can be chosen, and the litter gets him (one undo step); untouched, it gets the suggested male",
+              r["cardSetup"] and r["c1"]["title"] == "Add litter to cage" and r["c1"]["btn"] and r["c1"]["w"]["shown"] and r["c1"]["md"] in r["c1"]["w"]["text"] and "30 days before the DOB" in r["c1"]["w"]["text"]
+              and "not entered" in r["c1"]["intro"] and "Ctrl+Z" in r["c1"]["intro"] and r["c2"]["ok"] and r["c3"] == {"btn": True, "shown": False}
+              and r["c4"] == {"n": 1, "father": True, "closed": True, "undo": "New pups"} and r["c5"] == {"n": 1, "father": True} and r["back"]["litters"], (r["c1"], r["c2"], r["c3"], r["c4"], r["c5"], r["back"]))
         # --- N: the page order (Rack, Cages, Breeding, Archive); the Cages page's "Next 21 days" panel on / off (remembered per computer); the Export ET window for the sticker printer
         r = run_js(window, """
             const S = MH.app.S, sleep = ms => new Promise(r => setTimeout(r, ms)), shown = () => getComputedStyle(document.getElementById('right')).display !== 'none', ncols = () => getComputedStyle(document.querySelector('.layout')).gridTemplateColumns.split(' ').length;

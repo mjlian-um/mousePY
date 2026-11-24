@@ -341,6 +341,29 @@
     }
     return females.length;
   });
+  /* One mating record of a dam on the cage page, written from the Breeding card.  a = { kind: "intro" | "plug", date, was?, male?: {uid, tag}, remove? }
+       "intro" = the day the male was put in (a record without plug), "plug" = the plug day (a record with "Plug seen"), exactly how the cage page and MouseJ use them.
+     · remove: deletes the record of that kind and date
+     · otherwise the record of that kind on `date` gets the male as its partner (created when it does not exist); when `was` is another date and has a record of the same kind
+       (and none exists on `date` yet), that record is MOVED to `date` instead (the card's date was corrected) — so correcting a date never leaves a duplicate behind.
+     Returns "added" | "moved" | "partner" | "removed" | "same".  One undo step. */
+  def("recordMating", "Record mating", (col, damUid, a) => {
+    const { mouse } = needMice(col, [damUid])[0];
+    if (mouse.sex !== "F") throw new Error("A mating record belongs to a female.");
+    const plug = a.kind === "plug", is = r => !!r.hasPlug === plug, ms = mouse.matings = mouse.matings || [];
+    if (a.remove) { const i = ms.findIndex(r => is(r) && r.date === a.date); if (i < 0) return "same"; ms.splice(i, 1); return "removed"; }
+    if (!isoOk(a.date)) throw new Error("Please enter a valid mating date.");
+    const male = a.male && (a.male.uid || a.male.tag) ? a.male : null;
+    if (male && male.uid) { const hit = locate(col, male.uid); if (hit && hit.mouse.sex !== "M") throw new Error("The partner must be a male."); }
+    const partners = male ? [male.tag || ""].filter(Boolean) : [], partnerUids = male && male.uid ? [male.uid] : [];
+    let rec = ms.find(r => is(r) && r.date === a.date), res = "same";
+    if (!rec && a.was && a.was !== a.date) { rec = ms.find(r => is(r) && r.date === a.was); if (rec) { rec.date = a.date; res = "moved"; } }
+    if (!rec) { rec = { date: a.date, hasPlug: plug, partners: [], partnerUids: [] }; ms.push(rec); res = "added"; }
+    const has = male && (male.uid ? (rec.partnerUids || []).includes(male.uid) : (rec.partners || []).includes(male.tag));
+    if (male && !has) { rec.partners = partners; rec.partnerUids = partnerUids; if (res === "same") res = "partner"; }
+    ms.sort((x, y) => x.date.localeCompare(y.date));
+    return res;
+  });
   def("addPups", "New pups", (col, cageId, f) => {
     /* f.allowNoCount: the Breeding card may create a litter before the number of pups is known (the cage then shows ×? until Edit litter sets it) */
     const c = needCage(col, cageId), noCount = !!f.allowNoCount && (f.count === "" || f.count == null), n = noCount ? 0 : Number(f.count);

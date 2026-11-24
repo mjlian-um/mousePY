@@ -50,7 +50,7 @@
     const dams = dm.map(m => {
       const setup = m.matings.length ? m.matings[0].date : "";
       const plug = (m.matings.find(r => r.hasPlug) || {}).date || "";
-      return { uid: m.uid, tag: m.tag, genotype: m.genotype, dob: m.dob, msjPreg: m.isPregnant, setup, plug, ...fromPlug(plug), litter: pick(m) };
+      return { uid: m.uid, tag: m.tag, genotype: m.genotype, dob: m.dob, msjPreg: m.isPregnant, setup, plug, ...fromPlug(plug), litter: pick(m), matings: m.matings || [] };   // matings: her mating records of the cage page (the Breeding card links to them)
     });
     return { timed, males, dams, litters };
   }

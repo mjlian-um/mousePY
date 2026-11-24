@@ -2,7 +2,7 @@
 /* Breeding tab — ported from breeding-tracker.html: strain sections of dam cards (regular + timed matings), plug → E-stage table,
    stage selector (no plug/preg · plug+ · preg · kids+) + follow colours, 7-day weight log, 4-week calendar with .ics export, male-usage table, print worksheet. */
 (function (MH) {
-  const D = MH.dates, T = MH.tracker, B = MH.breeding, I = MH.ics, { h, download, overlay, confirmBox } = MH.dom;
+  const D = MH.dates, T = MH.tracker, B = MH.breeding, I = MH.ics, { h, download, overlay, confirmBox, form } = MH.dom;
   const fmtMD = D.fmtMD, addDays = D.addDays, fmtWDMD = D.fmtWDMD;
   const A = () => MH.app, S = () => MH.app.S, col = () => MH.app.S.colony, br = () => T.ensureBreeding(col());
   const calSel = new Set(), calFilter = new Set(); let calIndex = {};
@@ -133,17 +133,110 @@
     if (mt.in || mt.out) { sp.append(`${male}male in `, bold(mt.in ? fmtMD(mt.in) : "?"), "–", bold(mt.out ? fmtMD(mt.out) : "?"), " → possible E12.5 ", bold(mt.in ? fmtMD(addDays(mt.in, 12)) : "?"), "–", bold(mt.out ? fmtMD(addDays(mt.out, 12)) : "?")); return sp; }
     sp.append(male, muted("no dates yet")); return sp;
   }
-  function timedMatingEl(m, mt, i) {
-    const box = h("div", { class: "mating" + (mt.confirmed ? " conf" : "") + (mt.collapsed ? " collapsed" : "") + (mt.notPreg ? " notpreg" : "") });
+  /* ---------- the male of a mating, and the link between a card and the cage page ----------
+     The male is a mouse of the colony, picked from the step-wise list (his own cage and the dam's mouseline first, "Other mouselines" for another one).  A card's "male put in" and
+     "plug" are the same two records the cage page keeps for the dam (a mating without plug = the male was put in, a mating with "Plug seen" = the plug day), so as soon as a card
+     has a date AND a male they are written to the cage page — one undo step (Ctrl+Z), reported in the status line.  The line under each date says how the two stand. */
+  const pickOf = (uid, tag, e) => (uid || tag ? MH.pick.resolve(col(), tag || "", uid || "", { sex: "M", strain: e.strain }) : null);
+  const maleWidget = (e, value, onchange, placeholder) => MH.pick.widget(col(), { sex: "M", strain: e.strain, cage: e.cageId, value: value && (value.uid || value.tag) ? [value] : [], placeholder: placeholder || "— choose the male —", onchange: v => onchange(v[0] || null) });
+  const sameMale = (a, b) => !!a && !!b && (a.uid && b.uid ? a.uid === b.uid : !!a.tag && a.tag === b.tag);
+  const slotOf = (e, id) => T.matingSlots(e.rec).find(s => s.id === id);
+  const partnerOf = r => ({ uid: ((r && r.partnerUids) || [])[0] || "", tag: ((r && r.partners) || [])[0] || "" });
+  const slotWord = s => (s.kind === "plug" ? "plug" : "male put in");
+  /* the card and the cage now agree on this slot: remember it, so a record the cage page gets later is recognised as new */
+  const remember = (e, s) => { if (e.rec.timed) return; if (s.kind === "intro") { e.rec.src.intro = s.date; e.rec.maleRecorded = true; } else e.rec.src.plug = s.date; };
+  /* write the card's slots `ids` into the cage page; was = {slotId: the date the slot had before this edit} (a corrected date MOVES the cage's record instead of adding a second one).
+     Returns true when it changed the cage (the page is then redrawn by A().after). */
+  function pushSlots(e, ids, was) {
+    const dam = e.info && e.info.dam; if (!dam || !dam.uid || e.gone) return false;
+    const done = [];
+    for (const s of T.matingSlots(e.rec)) {
+      if (!ids.includes(s.id) || !s.date || !s.male) continue;
+      if (T.matingPlan(s, dam).state === "ok") { remember(e, s); continue; }
+      try { MH.ops.recordMating(col(), dam.uid, { kind: s.kind, date: s.date, was: (was && was[s.id]) || "", male: s.male }); } catch (err) { alert(err.message); return false; }
+      remember(e, s); done.push(`${slotWord(s)} ${fmtMD(s.date)} · #${s.male.tag || "?"}`);
+    }
+    if (!done.length) return false;
+    A().after(`Cage ${e.short}: mating recorded — ${done.join("; ")}`, { keepSel: true }); return true;
+  }
+  /* the card has looked at the cage's records as they are now: a date you cleared on purpose is not filled in again from an older record of the cage */
+  function seen(e, s) {
+    if (e.rec.timed) return;
+    const ms = (e.info && e.info.dam && e.info.dam.matings) || [];
+    if (s.kind === "intro") { const l = ms.filter(r => !r.hasPlug); e.rec.src.intro = l.length ? l[l.length - 1].date : ""; }
+    else { const p = ms.find(r => r.hasPlug); e.rec.src.plug = p ? p.date : ""; }
+  }
+  /* the date of a slot was cleared on the card: offer to take the cage's record of that day away as well (the card never deletes cage data on its own) */
+  function askRemove(e, s, wasDate) {
+    const dam = e.info && e.info.dam; if (!dam || !dam.uid || !wasDate || e.gone) return;
+    const r = (dam.matings || []).find(x => !!x.hasPlug === (s.kind === "plug") && x.date === wasDate); if (!r) return;
+    confirmBox("Remove from the cage too?", `You cleared the date on the card. The cage's mating records still have the ${slotWord(s)} on ${fmtMD(wasDate)}${(r.partners || []).length ? " (#" + r.partners.join(", #") + ")" : ""}. Remove that record from the cage page as well? Ctrl+Z undoes it.`, "Remove from cage", () => {
+      try { MH.ops.recordMating(col(), dam.uid, { kind: s.kind, date: wasDate, remove: true }); } catch (err) { alert(err.message); return; }
+      seen(e, s); touch();
+      A().after(`Cage ${e.short}: mating record of ${fmtMD(wasDate)} removed`, { keepSel: true });
+    }, true);
+  }
+  /* the date box of a slot: typing a date writes it to the cage (when a male is chosen); clearing it asks about the cage's record */
+  function slotDate(e, id, extra) {
+    const s = slotOf(e, id);
+    return smartDate(s.date, iso => {
+      const was = s.date; s.store[s.key] = iso; if (extra) extra(iso);
+      touch();
+      if (!iso && was) { seen(e, s); rerender(); askRemove(e, s, was); return; }
+      if (!pushSlots(e, [id], { [id]: was })) rerender();
+    });
+  }
+  /* "use cage data": copy the cage's record into the card (the cage is not changed) */
+  function useCage(e, s, r) {
+    const m = e.rec, p = partnerOf(r);
+    if (m.timed) {
+      const mt = s.store; mt[s.key] = r.date; if (s.kind === "plug") m.plugSeen = true;
+      if (p.uid || p.tag) { mt.maleUid = p.uid; mt.male = p.tag; const x = p.uid ? MH.pick.lookup(col(), p.uid) : null; mt.maleGeno = x ? x.genotype || "" : ""; }
+    } else if (s.kind === "intro") { m.maleIntroDate = r.date; m.maleUid = p.uid; m.maleTag = p.tag; m.maleRecorded = true; m.src.intro = r.date; }
+    else {
+      m.plugDate = r.date; m.src.plug = r.date; m.plugSeen = true;
+      const intro = pickOf(m.maleUid, m.maleTag, e), same = intro && sameMale(intro, p);
+      m.plugMaleUid = same ? "" : p.uid; m.plugMaleTag = same ? "" : p.tag;
+    }
+    touch(); rerender();
+  }
+  /* the one-line status under a date: ✓ in sync · ⚠ not in the cage yet [Add to cage] · ⚠ other male in the cage [Update cage] · "choose the male" · the cage's own record [use cage data] */
+  function matingLine(e, s) {
+    const dam = e.info && e.info.dam; if (!dam || !dam.uid || e.gone || !s) return null;
+    const plan = T.matingPlan(s, dam), what = s.date ? `${slotWord(s)} ${fmtMD(s.date)}` : slotWord(s);
+    const who = r => ((r.partners || []).length ? " · " + r.partners.map(t => "#" + t).join(", ") : "");
+    const use = r => h("button", { class: "mini", title: "Copy this record of the cage page into the card (the cage is not changed)", onclick: () => useCage(e, s, r) }, "use cage data");
+    const add = label => h("button", { class: "mini add-cage", title: "Write this mating into the cage page's mating records (one undo step)", onclick: () => { if (!pushSlots(e, [s.id], {})) rerender(); } }, label);
+    const line = h("div", { class: "mate-line" });
+    switch (plan.state) {
+      case "ok": line.append(h("span", { class: "ok" }, `✓ ${what} is in the cage's mating records`)); break;
+      case "missing": line.classList.add("warn"); line.append(`⚠ ${what} is not in the cage's mating records yet.`, add("Add to cage")); if (plan.other) line.append(` The cage has ${fmtMD(plan.other.date)}${who(plan.other)}`, use(plan.other)); break;
+      case "needmale": line.append(`Choose the male — then ${what} can be written to the cage's mating records.`); if (plan.other) line.append(` The cage has ${fmtMD(plan.other.date)}${who(plan.other)}`, use(plan.other)); break;
+      case "partner": line.classList.add("warn"); line.append(`⚠ In the cage, ${what}${who(plan.rec) || " has no male"} — not the male chosen here.`, add("Update cage"), use(plan.rec)); break;
+      default:   // no date on the card: show the cage's own record of the male put in, so an older one can be brought in
+        if (plan.last && s.kind === "intro" && !e.rec.timed) { line.append(`In the cage: ${slotWord(s)} ${fmtMD(plan.last.date)}${who(plan.last)} `, use(plan.last)); break; }
+        return null;
+    }
+    return line;
+  }
+  function timedMatingEl(e, mt, i) {
+    const m = e.rec, box = h("div", { class: "mating" + (mt.confirmed ? " conf" : "") + (mt.collapsed ? " collapsed" : "") + (mt.notPreg ? " notpreg" : "") });
     const hd = h("div", { class: "mating-hd" },
       h("button", { class: "mat-collapse", title: mt.collapsed ? "Expand to edit" : "Collapse & lock (summary)", onclick: () => { mt.collapsed = !mt.collapsed; touch(); rerender(); } }, mt.collapsed ? "▸" : "▾"),
       h("span", { class: "mating-num" }, `Mating ${i + 1}`), h("span", { class: "spacer" }),
       h("button", { class: "mat-rm", title: "Remove this mating chance", onclick: () => { m.matings.splice(i, 1); touch(); rerender(); } }, "✕ remove"));
     box.append(hd);
     if (mt.collapsed) { box.append(h("div", { class: "mating-sum" }, matingSummary(mt))); return box; }
-    const text = (label, key, ph, w) => { const inp = h("input", { type: "text", placeholder: ph, style: `width:${w}px` }); inp.value = mt[key] || ""; inp.onchange = () => { mt[key] = inp.value; touch(); }; return h("label", { class: "fld" }, label, inp); };
-    const date = (label, key) => h("label", { class: "fld" }, label, smartDate(mt[key], iso => { mt[key] = iso; if (key === "plug" && iso) m.plugSeen = true; touch(); rerender(); }));   // a plug date → stage plug+
-    box.append(h("div", { class: "row" }, text("male #", "male", "M755", 60), text("male genotype", "maleGeno", "genotype", 104), date("in (M/D)", "in"), date("out (M/D)", "out"), date("plug E0.5 (M/D)", "plug")));
+    const inId = `t${i}in`, plugId = `t${i}plug`;
+    /* the male is picked from the colony (his ear tag and genotype come from the mouse); in / plug are written to the cage page's mating records once a male is chosen */
+    const male = h("label", { class: "fld pkf" }, "male", maleWidget(e, pickOf(mt.maleUid, mt.male, e), v => {
+      mt.maleUid = v ? v.uid : ""; mt.male = v ? v.tag : ""; const x = v && v.uid ? MH.pick.lookup(col(), v.uid) : null; mt.maleGeno = x ? x.genotype || "" : "";
+      touch(); if (!pushSlots(e, [inId, plugId])) rerender();
+    }).el);
+    const out = h("label", { class: "fld" }, "out (M/D)", smartDate(mt.out, iso => { mt.out = iso; touch(); rerender(); }));
+    box.append(h("div", { class: "row" }, male, h("label", { class: "fld" }, "in (M/D)", slotDate(e, inId)), out,
+      h("label", { class: "fld" }, "plug E0.5 (M/D)", slotDate(e, plugId, iso => { if (iso) m.plugSeen = true; }))));   // a plug date → stage plug+
+    [inId, plugId].forEach(id => { const ln = matingLine(e, slotOf(e, id)); if (ln) box.append(ln); });
     if (mt.plug) {
       const hr = h("tr"), dr = h("tr");
       B.ESTAGES.forEach(([lab, off, cls]) => {
@@ -162,24 +255,21 @@
   function buildTimedBody(body, e) {
     const m = e.rec, setup = e.info ? e.info.dam.setup : "", sec = h("div", { class: "sec" }, h("h4", null, "Timed matings — male, in / out & plug (add multiple)"));
     if (setup) sec.append(h("div", { class: "hint" }, `Mating record in the cage: ${fmtMD(setup)} — default “male in” for a new mating.`));
-    m.matings.forEach((mt, i) => sec.append(timedMatingEl(m, mt, i)));
-    sec.append(h("button", { class: "mini", onclick: () => { m.matings.push({ male: "", maleGeno: "", in: setup || "", out: "", plug: "", confirmed: false, note: "" }); touch(); rerender(); } }, "+ Add mating chance"));
+    m.matings.forEach((mt, i) => sec.append(timedMatingEl(e, mt, i)));
+    sec.append(h("button", { class: "mini", onclick: () => {
+      const r0 = e.info && e.info.dam.matings && e.info.dam.matings[0], p = partnerOf(r0), x = p.uid ? MH.pick.lookup(col(), p.uid) : null;   // the first mating of the cage page: its date and male are the default
+      m.matings.push({ male: p.tag, maleUid: p.uid, maleGeno: x ? x.genotype || "" : "", in: setup || "", out: "", plug: "", confirmed: false, note: "" }); touch(); rerender(); } }, "+ Add mating chance"));
     body.append(sec);
   }
 
   /* ---------- Update cage: send this record's pup DOB / number to the cage's litter ----------
      Normally the cage is the source and this record is only a copy; this is the one way back. It always asks first, goes through the same
      checked, undoable operations as the cage page (editLitter / deleteLitter → Ctrl+Z), and does nothing if the file is read-only. */
-  /* the father to suggest for a litter created from a card: the first partner of the dam's latest mating (what the cage's own "New pups" form pre-fills), if the colony can identify him */
-  function fatherOf(e) {
-    const uid = e.info && e.info.dam && e.info.dam.uid, loc = uid ? MH.ops.locate(col(), uid) : null, ms = loc ? loc.mouse.matings || [] : [], last = ms[ms.length - 1];
-    return last ? MH.pick.resolve(col(), (last.partners || [])[0] || "", (last.partnerUids || [])[0] || "", { sex: "M", strain: e.strain }) : null;
-  }
   function updateCage(e, up) {
     const O = MH.ops, w = up.was, wasTxt = w ? `DOB ${w.dob ? fmtMD(w.dob) : "—"}, ${w.count || "—"} pups` : "";
-    const go = () => {
+    const go = f => {   // f = the father picked for a NEW litter ({uid, tag} or nothing)
       try {
-        if (up.add) { const f = fatherOf(e); O.addPups(col(), e.cageId, { dob: up.add.dob, count: up.add.count, allowNoCount: true, motherUid: up.mother.uid, fatherTag: f ? f.tag : "", fatherUid: f ? f.uid : "" }); }
+        if (up.add) O.addPups(col(), e.cageId, { dob: up.add.dob, count: up.add.count, allowNoCount: true, motherUid: up.mother.uid, fatherTag: f ? f.tag : "", fatherUid: f ? f.uid : "" });
         else if (up.remove) O.deleteLitter(col(), e.cageId, up.uid); else O.editLitter(col(), e.cageId, up.uid, up.edit);
       } catch (err) { alert(err.message); return; }
       if (up.add) e.rec.src.pups = up.add.dob;                       // the record and the cage agree: weaning this litter on the cage page clears the card later
@@ -187,8 +277,13 @@
       A().after(up.add ? `Added the litter to cage ${e.short}` : up.remove ? `Deleted the litter from cage ${e.short}` : `Updated the litter in cage ${e.short}`, { keepSel: true });
     };
     if (up.add) {
-      const a = up.add, f = fatherOf(e), n = a.count !== "" ? `${a.count} pup${Number(a.count) === 1 ? "" : "s"}` : "number of pups not entered (the cage will show ×?; set it later with Edit litter)";
-      confirmBox("Add litter to cage", `Cage ${e.short} has no litter yet. Add one for ${up.mother.tag ? "#" + up.mother.tag : "this dam"}: DOB ${fmtMD(a.dob)}, ${n}${f ? `, father #${f.tag || "?"} (from her latest mating)` : ""}? The pups then show on the cage page with their wean date. Ctrl+Z undoes it.`, "Add litter", go);
+      /* asks first, and lets you choose the father: pre-set to the first male of her latest mating record (the cage's own "New pups" does the same), with a ⚠ when that mating is more than 20 days from the DOB */
+      const a = up.add, n = a.count !== "" ? `${a.count} pup${Number(a.count) === 1 ? "" : "s"}` : "number of pups not entered (the cage will show ×?; set it later with Edit litter)";
+      const fp = MH.pick.fatherPick(col(), { dam: e.info && e.info.dam, strain: e.strain, cage: e.cageId, dob: a.dob });
+      form("Add litter to cage", [{ key: "father", label: "Father", type: "custom", widget: fp,
+        hint: fp.suggested.rec ? "Taken from her latest mating — change it if wrong. Leave empty if unknown." : "She has no mating record in the cage — pick the father, or leave empty if unknown." }],
+      v => go(v.father[0] || null),
+      { okLabel: "Add litter", intro: `Cage ${e.short} has no litter yet. Add one for ${up.mother.tag ? "#" + up.mother.tag : "this dam"}: DOB ${fmtMD(a.dob)}, ${n}. The pups then show on the cage page with their wean date. Ctrl+Z undoes it.` });
     } else if (up.remove) confirmBox("Remove litter from cage", `This record has no pup DOB. Delete the litter in cage ${e.short} (${wasTxt}) from the cage? The pups disappear from the cage page (to keep a record, use Sac on the cage page instead). Ctrl+Z undoes it.`, "Delete litter", go, true);
     else confirmBox("Update cage", `Change the litter in cage ${e.short} from ${wasTxt} to DOB ${fmtMD(up.edit.dob || w.dob)}, ${up.edit.count != null ? up.edit.count : (w.count || "—")} pups? This edits the cage itself. Ctrl+Z undoes it.`, "Update cage", go);
   }
@@ -196,16 +291,29 @@
   /* ---------- regular (non-timed) sections ---------- */
   function clearSection(m, k) { if (k === "male") { m.maleIntroDate = ""; m.maleRecorded = false; } else if (k === "plug") m.plugDate = ""; else if (k === "preg") m.pregStatus = ""; else if (k === "pups") { m.pupsDob = ""; m.pupsBorn = ""; m.pupsCurrent = ""; } }
   function sectionEl(e, def) {
-    const m = e.rec, o = T.compute(m), sec = h("div", { class: "sec" }, h("h4", null, def.label)), row = h("div", { class: "row" });
+    const m = e.rec, o = T.compute(m), sec = h("div", { class: "sec" }, h("h4", null, def.label)), row = h("div", { class: "row" }), lines = [];
     sec.append(h("button", { class: "rm", title: "Remove section", onclick: () => { clearSection(m, def.k); m.sections = m.sections.filter(k => k !== def.k); touch(); rerender(); } }, "✕ remove"));
     if (def.k === "male") {
-      row.append(h("label", { class: "fld" }, "set-up date (M/D)", smartDate(m.maleIntroDate, iso => { m.maleIntroDate = iso; touch(); rerender(); })));
+      /* the male put in (picked from the colony) and the day; both go to the cage page's mating records as soon as they are there — see the line below */
+      const introMale = pickOf(m.maleUid, m.maleTag, e);
+      row.append(h("label", { class: "fld pkf" }, "male", maleWidget(e, introMale, v => {
+        m.maleUid = v ? v.uid : ""; m.maleTag = v ? v.tag : "";
+        if (v && sameMale(v, pickOf(m.plugMaleUid, m.plugMaleTag, e))) { m.plugMaleUid = ""; m.plugMaleTag = ""; }   // the plug's male is the same one again: it just follows this one
+        touch(); if (!pushSlots(e, ["intro", "plug"])) rerender();
+      }).el), h("label", { class: "fld" }, "set-up date (M/D)", slotDate(e, "intro")));
       const cb = h("input", { type: "checkbox" }); cb.checked = !!m.maleRecorded; cb.onchange = () => { m.maleRecorded = cb.checked; touch(); };
-      row.append(h("label", { class: "kv" }, cb, " recorded"), h("div", { class: "hd-sum" }, "currently in cage: ", bold(T.cageMale(col(), e) ? "yes" : "no")));
-      const setup = e.info ? e.info.dam.setup : "";
-      if (setup && m.maleIntroDate !== setup) row.append(h("div", { class: "hint", style: "width:100%" }, `Mating record in the cage: `, bold(fmtMD(setup)), " ", h("button", { class: "mini", onclick: () => { m.maleIntroDate = setup; m.maleRecorded = true; touch(); rerender(); } }, "use")));
+      row.append(h("label", { class: "kv", title: "Ticked by itself when the cage page has this mating" }, cb, " recorded"), h("div", { class: "hd-sum" }, "currently in cage: ", bold(T.cageMale(col(), e) ? "yes" : "no")));
+      lines.push(matingLine(e, slotOf(e, "intro")));
     } else if (def.k === "plug") {
-      row.append(h("label", { class: "fld" }, "plug E0.5 (M/D)", smartDate(m.plugDate, iso => { m.plugDate = iso; if (iso) m.plugSeen = true; touch(); rerender(); })));   // a plug date means a plug was seen → stage plug+
+      const introMale = pickOf(m.maleUid, m.maleTag, e), own = pickOf(m.plugMaleUid, m.plugMaleTag, e);
+      /* the plug's male is the one put in (passed over), unless you pick another one here */
+      row.append(h("label", { class: "fld pkf", title: "Passed over from “Male introduced”; pick another male here if the plug came from someone else" }, own || !introMale ? "male" : "male (the one put in)",
+        maleWidget(e, own || introMale, v => {
+          const same = v && sameMale(v, introMale);
+          m.plugMaleUid = v && !same ? v.uid : ""; m.plugMaleTag = v && !same ? v.tag : "";
+          touch(); if (!pushSlots(e, ["plug"])) rerender();
+        }).el), h("label", { class: "fld" }, "plug E0.5 (M/D)", slotDate(e, "plug", iso => { if (iso) m.plugSeen = true; })));   // a plug date means a plug was seen → stage plug+
+      lines.push(matingLine(e, slotOf(e, "plug")));
       const cb = h("input", { type: "checkbox" }); cb.checked = !!m.plugUnsure; cb.onchange = () => { m.plugUnsure = cb.checked; touch(); rerender(); };
       row.append(h("label", { class: "kv" }, cb, " unsure (may not be earliest)"));
       if (o.plug) row.append(h("div", { class: "hd-sum" }, "→ E12.5 ", bold(fmtMD(o.e125)), " · target DOB ", bold(fmtMD(o.targetDob))));
@@ -218,7 +326,7 @@
       row.append(h("label", { class: "fld" }, "DOB (M/D)", smartDate(m.pupsDob, iso => { m.pupsDob = iso; touch(); rerender(); })), num("# born", "pupsBorn"), num("# now", "pupsCurrent"));
       if (o.wean) row.append(h("div", { class: "hd-sum" }, "→ wean P21 ", bold(fmtMD(o.wean))));
     }
-    sec.append(row); return sec;
+    sec.append(row, ...lines.filter(Boolean)); return sec;
   }
 
   /* The cage and the card disagree about the pups.  Shown right under the card's header (so it is there when the card is folded and when the Pups section was removed),

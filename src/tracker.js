@@ -5,8 +5,9 @@
      colony.breeding = { weekOf (kept for old files, no longer read: "Week of" is automatically the next Monday, MH.app.weekOf), strains:{name:{purpose,notes,collapsed}}, cages:{cageId:{notes,maleOverride}}, dams:{key:record} }
    key = dam uid · "cage:<cageId>" for a breeding cage with no dam · "man:<cageId>|<tag>" for a manually added dam.
    record = { timed, follow, plugSeen, preg, kids, plugFollow, folded, notes, weightLog:{date:grams}, sections[], plugDate, plugUnsure, pregStatus,
-              pupsDob, pupsBorn, pupsCurrent, maleIntroDate, maleRecorded, matings:[{male,maleGeno,in,out,plug,confirmed,notPreg,collapsed,note}],
-              hidden, manual, snap:{strain,cageId,cageShort,tag,genotype,dob}, src:{plug,pups} }
+              pupsDob, pupsBorn, pupsCurrent, maleIntroDate, maleRecorded, maleUid, maleTag (the male put in: a mouse of the colony), plugMaleUid, plugMaleTag (the plug's male when
+              not the same one), matings:[{male (ear tag), maleUid, maleGeno (a copy for the calendar), in,out,plug,confirmed,notPreg,collapsed,note}],
+              hidden, manual, snap:{strain,cageId,cageShort,tag,genotype,dob}, src:{plug,pups,intro} }
    Cards are built from the live cages; a record whose dam is no longer in a breeding cage shows as "gone" (like your tracker). */
 (function (MH) {
   const D = MH.dates, B = MH.breeding;
@@ -41,7 +42,7 @@
       m.sections = s;
     }
     const def = { folded: false, plugUnsure: false, timed: false, follow: false, plugSeen: false, preg: false, kids: false, plugFollow: false, hidden: false, manual: false,
-      notes: "", plugDate: "", pregStatus: "", pupsDob: "", pupsBorn: "", pupsCurrent: "", maleIntroDate: "", maleRecorded: false };
+      notes: "", plugDate: "", pregStatus: "", pupsDob: "", pupsBorn: "", pupsCurrent: "", maleIntroDate: "", maleRecorded: false, maleUid: "", maleTag: "", plugMaleUid: "", plugMaleTag: "" };
     for (const [k, v] of Object.entries(def)) if (m[k] === undefined) m[k] = v;
     if (!Array.isArray(m.matings)) m.matings = [];
     if (!m.src || typeof m.src !== "object") m.src = {};
@@ -147,10 +148,24 @@
   }
   const addSection = (m, k) => { if (!m.sections.includes(k)) m.sections.push(k); };
   /* cage data supplements a record ONLY when the record is empty and the data is new (so clearing a field sticks) */
-  function supplement(rec, info) {
+  function supplement(rec, info, colony) {
     if (rec.timed) return;
     const d = info.dam;
-    if (!rec.plugDate && d.plug && rec.src.plug !== d.plug) { rec.plugDate = d.plug; rec.src.plug = d.plug; addSection(rec, "plug"); }
+    const partnerOf = r => ({ uid: ((r && r.partnerUids) || [])[0] || "", tag: ((r && r.partners) || [])[0] || "" });
+    if (!rec.plugDate && d.plug && rec.src.plug !== d.plug) {
+      rec.plugDate = d.plug; rec.src.plug = d.plug; addSection(rec, "plug");
+      const p = partnerOf((d.matings || []).find(r => r.hasPlug && r.date === d.plug)); rec.plugMaleUid = p.uid; rec.plugMaleTag = p.tag;   // the male of that record comes along
+    }
+    /* The male put in.  The cage page's latest "male put in" record fills an empty "Male introduced" (date + male) — unless that mating has already produced pups (a litter in the cage,
+       a weaned or sacrificed pup of hers, or the card's own pups born on or after it): then it belongs to an earlier litter and the card is left alone (its "use cage data" button still
+       brings it in).  A record is looked at once (src.intro remembers it), so clearing the date on the card sticks. */
+    const intros = (d.matings || []).filter(r => !r.hasPlug), lastIntro = intros[intros.length - 1];
+    if (lastIntro && rec.src.intro !== lastIntro.date) {
+      const date = lastIntro.date, born = x => (x.dob || "") >= date, uid = d.uid;
+      const had = (info.cage.litters || []).some(born) || (!!rec.pupsDob && rec.pupsDob >= date) || (!!uid && ((colony ? colony.cages.some(c => c.mice.some(m => m.motherUid === uid && born(m))) : false) || ((colony && colony.archive) || []).some(e => e.motherUid === uid && born(e))));
+      if (!rec.maleIntroDate && !had) { const p = partnerOf(lastIntro); rec.maleIntroDate = date; rec.maleUid = p.uid; rec.maleTag = p.tag; rec.maleRecorded = true; addSection(rec, "male"); }
+      rec.src.intro = date;
+    }
     if (!rec.pupsDob && d.litter && rec.src.pups !== d.litter.dob) {
       rec.pupsDob = d.litter.dob; rec.src.pups = d.litter.dob;
       if (rec.pupsBorn === "") rec.pupsBorn = d.litter.count ? String(d.litter.count) : "";
@@ -177,13 +192,66 @@
     rec.sections = rec.sections.filter(k => k !== "pups");
     return true;
   }
+  /* ---------- the link between a card and the cage's mating records ----------
+     On the cage page a dam's matings are records {date, hasPlug, partners, partnerUids}: one without plug = the day the male was put in, one with "Plug seen" = the plug day.
+     A card holds the same two facts itself.  A SLOT is one such date + male on the card:
+       regular card  → "intro" (Male introduced: date + male) and "plug" (Plug date + the male, which is the introduced one unless you picked another)
+       timed card    → for every mating chance an "intro" (in) and a "plug" slot, both with that chance's male
+     Its cage side is the record of the same kind (plug / no plug) on the same date.  matingPlan says how the two stand:
+       ok       the cage has that record and the male is one of its partners
+       missing  a date and a male on the card, no such record in the cage            → "Add to cage"
+       needmale a date but no male picked on the card                                → pick the male
+       partner  the cage has the record, but with other partners than the male here → "Update cage" / "use cage data"
+       empty    no date on the card (the cage's latest record of that kind comes along as `last`)
+     `other` = the cage's latest record of that kind when it is on another date than the card (for "use cage data"). */
+  function matingSlots(m) {
+    const mk = (uid, tag) => (uid || tag ? { uid: uid || "", tag: tag || "" } : null), out = [];
+    if (m.timed) (m.matings || []).forEach((mt, i) => {
+      const male = mk(mt.maleUid, mt.male);
+      out.push({ id: `t${i}in`, kind: "intro", date: mt.in || "", male, store: mt, key: "in", n: i + 1 }, { id: `t${i}plug`, kind: "plug", date: mt.plug || "", male, store: mt, key: "plug", n: i + 1 });
+    });
+    else {
+      const intro = mk(m.maleUid, m.maleTag);
+      out.push({ id: "intro", kind: "intro", date: m.maleIntroDate || "", male: intro, store: m, key: "maleIntroDate" }, { id: "plug", kind: "plug", date: m.plugDate || "", male: mk(m.plugMaleUid, m.plugMaleTag) || intro, store: m, key: "plugDate" });
+    }
+    return out;
+  }
+  function matingPlan(slot, dam) {
+    const recs = (dam && dam.matings) || [], plug = slot.kind === "plug", same = recs.filter(r => !!r.hasPlug === plug), last = same[same.length - 1] || null;
+    if (!slot.date) return { state: "empty", last };
+    const hit = same.find(r => r.date === slot.date), other = last && last.date !== slot.date ? last : null;
+    if (!hit) return { state: slot.male ? "missing" : "needmale", other };
+    if (!slot.male) return { state: "needmale", rec: hit, other };
+    const m = slot.male, ok = m.uid ? (hit.partnerUids || []).includes(m.uid) : (hit.partners || []).includes(m.tag);
+    return { state: ok ? "ok" : "partner", rec: hit, other };
+  }
+  /* The male on a card is a link to a mouse of the colony (his uid), plus copies of his ear tag and genotype so the calendar text and the male-usage table work without the colony.
+     Every time the roster is built the copies are brought up to date (re-tagged, new genotype), and a male that was only typed as an ear tag (older records, or a cage record that
+     has a tag but no uid) is linked when exactly one male of the dam's mouseline has that tag. */
+  function refreshMales(rec, colony) {
+    const P = MH.pick; if (!P) return;
+    const strain = (rec.snap && rec.snap.strain) || "";
+    const link = (uid, tag) => {
+      if (uid) { const x = P.lookup(colony, uid); return x ? { uid, tag: x.tag || tag, geno: x.genotype || "" } : { uid, tag, geno: "" }; }
+      if (!tag) return { uid: "", tag: "", geno: "" };
+      const r = P.resolve(colony, tag, "", { sex: "M", strain }), x = r.uid ? P.lookup(colony, r.uid) : null;
+      return { uid: r.uid, tag: r.tag || tag, geno: x ? x.genotype || "" : "" };
+    };
+    if (rec.maleUid || rec.maleTag) { const x = link(rec.maleUid, rec.maleTag); rec.maleUid = x.uid; rec.maleTag = x.tag; }
+    if (rec.plugMaleUid || rec.plugMaleTag) { const x = link(rec.plugMaleUid, rec.plugMaleTag); rec.plugMaleUid = x.uid; rec.plugMaleTag = x.tag; }
+    (rec.matings || []).forEach(mt => {
+      if (!mt.maleUid && !mt.male) return;
+      const x = link(mt.maleUid || "", mt.male || ""); mt.maleUid = x.uid; mt.male = x.tag; if (x.uid && x.geno) mt.maleGeno = x.geno;
+    });
+  }
   function recordFor(colony, info) {
     const br = ensureBreeding(colony);
     const snap = { strain: info.cage.strain, cageId: info.cage.id, cageShort: info.cage.short, tag: info.dam.tag, genotype: info.dam.genotype, dob: info.dam.dob };
     let rec = br.dams[info.key];
     if (!rec) rec = br.dams[info.key] = ensureRec({ timed: info.cage.type === "timed", snap }); else { ensureRec(rec); rec.snap = snap; }
     reconcilePups(rec, info, colony);   // first: pups that were weaned / removed go, so a newer litter of the cage can fill the record in the same pass
-    supplement(rec, info);
+    supplement(rec, info, colony);
+    refreshMales(rec, colony);
     return rec;
   }
   function roster(colony, opts = {}) {
@@ -286,7 +354,8 @@
 
   /* records are created automatically for every dam; only count the ones you have actually edited (used to decide whether an import would overwrite your work) */
   const pristine = r => !r.notes && !r.follow && !r.plugSeen && !r.preg && !r.kids && !r.plugFollow && !r.manual && !r.hidden && !r.matings.length && !Object.keys(r.weightLog).length
-    && !r.pregStatus && !r.plugUnsure && !r.maleIntroDate && !r.maleRecorded && (r.plugDate || "") === (r.src.plug || "") && (r.pupsDob || "") === (r.src.pups || "");
+    && !r.pregStatus && !r.plugUnsure && (r.plugDate || "") === (r.src.plug || "") && (r.pupsDob || "") === (r.src.pups || "")
+    && ((!r.maleIntroDate && !r.maleRecorded && !r.maleUid) || (!!r.maleIntroDate && r.maleIntroDate === r.src.intro)) && (!r.plugMaleUid || (!!r.plugDate && r.plugDate === r.src.plug));   // the male put in / the plug's male count as yours only when they are not just a copy of the cage's mating record
   function meaningfulCount(colony) { return Object.values(ensureBreeding(colony).dams).filter(r => !pristine(ensureRec(r))).length; }
 
   /* ---------- mutations used by the UI ---------- */
@@ -345,6 +414,6 @@
     colony.breeding = br; return { moms, matched, gone: moms - matched, moved };
   }
 
-  MH.tracker = { SECTIONS, STAGES, stageOn, setStage, TYPE_LABEL, TYPE_SHORT, TYPE_CLS, ES_CLS, cmpET, ensureBreeding, ensureRec, compute, pupCounts, pupsMismatch, pupsToCage, reconcilePups, timedStages, damInfos, recordFor, roster, strainNames, cageMale,
+  MH.tracker = { SECTIONS, STAGES, stageOn, setStage, TYPE_LABEL, TYPE_SHORT, TYPE_CLS, ES_CLS, cmpET, ensureBreeding, ensureRec, compute, pupCounts, pupsMismatch, pupsToCage, reconcilePups, matingSlots, matingPlan, timedStages, damInfos, recordFor, roster, strainNames, cageMale,
     collectEvents, collectEstRanges, maleUsage, upcoming, plainStatus, meaningfulCount, addManualDam, removeEntry, carryBreeding, isTrackerJson, importTrackerJson };
 })(window.MH = window.MH || {});

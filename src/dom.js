@@ -39,7 +39,7 @@
   }
 
   /* generic form dialog.
-     fields: [{key,label,type:"text|date|number|select|textarea|checkbox|custom",value,options,suggest,placeholder,required,hint,mixed, widget (custom)}]
+     fields: [{key,label,type:"text|date|number|select|textarea|checkbox|custom",value,options,suggest,placeholder,required,hint,mixed, widget (custom), onchange(value) (optional)}]
      onOk(values) may throw Error(message) -> shown in the dialog, which stays open. */
   function form(title, fields, onOk, opts = {}) {
     return overlay(title, (box, close) => {
@@ -60,6 +60,7 @@
         if (f.placeholder || f.mixed) inp.placeholder = f.mixed ? "(multiple values)" : f.placeholder;
         if (f.suggest) { const id = "dl_" + i + "_" + Math.random().toString(36).slice(2, 6); inp.setAttribute("list", id); grid.append(h("datalist", { id }, f.suggest.map(s => h("option", { value: s })))); }
         if (f.type === "checkbox") inp.checked = !!f.value; else if (f.value != null) inp.value = f.value;
+        if (f.onchange) for (const ev of ["input", "change"]) inp.addEventListener(ev, () => f.onchange(f.type === "checkbox" ? inp.checked : inp.value));   // a field that another part of the dialog follows (e.g. the DOB → the father's warning)
         inputs[f.key] = inp;
         grid.append(h("label", { class: "fld" + (f.type === "checkbox" ? " chk" : "") }, f.type === "checkbox" ? [inp, f.label] : [f.label + (f.required ? " *" : ""), inp], f.hint ? h("span", { class: "hint" }, f.hint) : null));
       });

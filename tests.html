@@ -339,6 +339,146 @@ fetch("../2026-11.msj").then(r => r.text()).then(async text => {
     const tm = ros().find(x => x.rec.timed && x.info); if (tm) { tm.rec.pupsDob = "2026-11-02"; eq("a timed record never reports a missing litter or offers one", [!!(T.pupsMismatch(tm.rec, tm.info) && T.pupsMismatch(tm.rec, tm.info).noLitter), T.pupsToCage(tm.rec, tm.info)], [false, null]); }
     eq("a record of a dam who is no longer in a cage (no cage data) reports nothing", [T.pupsMismatch(T.ensureRec({ pupsDob: dob }), null), T.pupsToCage(T.ensureRec({ pupsDob: dob }), null)], [null, null]);
   }
+  { // ---- 0.13: the Breeding card's male ↔ the cage page's mating records.  recordMating = what the card writes to the cage (one undo step)
+    const c = fromMsj(), ros = () => T.roster(c);
+    const x0 = ros().find(x => x.info && x.info.dam.uid && !x.rec.timed && !x.manual), uid = x0.info.dam.uid, cur = () => ros().find(x => x.info && x.info.dam.uid === uid);
+    const males = MH.pick.candidates(c, { sex: "M" }).filter(m => m.tag), mA = males[0], mB = males.find(m => m.uid !== mA.uid && m.tag !== mA.tag), fem = MH.pick.candidates(c, { sex: "F" })[0];
+    const dam = () => O.locate(c, uid).mouse, dec = () => dam().matings.filter(r => r.date.startsWith("2026-12")), pk = m => ({ uid: m.uid, tag: m.tag }), n0 = dam().matings.length;
+    O.history.reset();
+    eq("recordMating: a male put in on a new day adds a record (no plug) with the male as partner (tag + uid); one undo step", [O.recordMating(c, uid, { kind: "intro", date: "2026-12-01", male: pk(mA) }), dam().matings.length, dec()[0], O.history.undoLabel()],
+       ["added", n0 + 1, { date: "2026-12-01", hasPlug: false, partners: [mA.tag], partnerUids: [mA.uid] }, "Record mating"]);
+    eq("…the same call again changes nothing", [O.recordMating(c, uid, { kind: "intro", date: "2026-12-01", male: pk(mA) }), dam().matings.length], ["same", n0 + 1]);
+    eq("another male on that day replaces the partner", [O.recordMating(c, uid, { kind: "intro", date: "2026-12-01", male: pk(mB) }), dec()[0].partnerUids, dec()[0].partners], ["partner", [mB.uid], [mB.tag]]);
+    eq("a plug on the same day is a separate record (Plug seen)", [O.recordMating(c, uid, { kind: "plug", date: "2026-12-01", male: pk(mA) }), dec().map(r => r.hasPlug).sort()], ["added", [false, true]]);
+    eq("a corrected date MOVES the record of that kind instead of adding another (the other kind stays)", [O.recordMating(c, uid, { kind: "plug", date: "2026-12-03", was: "2026-12-01", male: pk(mA) }), dam().matings.length, dec().filter(r => r.hasPlug).map(r => r.date), dec().filter(r => !r.hasPlug).map(r => r.date)], ["moved", n0 + 2, ["2026-12-03"], ["2026-12-01"]]);
+    O.recordMating(c, uid, { kind: "intro", date: "2026-12-05", male: pk(mA) });
+    eq("a day that already has a record of that kind is used as it is: nothing is overwritten and the old day stays", [O.recordMating(c, uid, { kind: "intro", date: "2026-12-05", was: "2026-12-01", male: pk(mA) }), dec().filter(r => !r.hasPlug).map(r => r.date)], ["same", ["2026-12-01", "2026-12-05"]]);
+    eq("remove takes away that kind on that day only; removing what is not there does nothing", [O.recordMating(c, uid, { kind: "intro", date: "2026-12-05", remove: true }), O.recordMating(c, uid, { kind: "intro", date: "2026-12-05", remove: true }), dec().length], ["removed", "same", 2]);
+    eq("a bad date, a female as partner and a male as dam are refused", [throwsMsg(() => O.recordMating(c, uid, { kind: "intro", date: "12/01/2026", male: pk(mA) })), throwsMsg(() => O.recordMating(c, uid, { kind: "intro", date: "2026-12-01", male: pk(fem) })), throwsMsg(() => O.recordMating(c, mA.uid, { kind: "intro", date: "2026-12-01", male: pk(mB) }))],
+       ["Please enter a valid mating date.", "The partner must be a male.", "A mating record belongs to a female."]);
+    const before = dam().matings.map(r => JSON.stringify(r)).join("|"); O.recordMating(c, uid, { kind: "plug", date: "2026-12-09", male: pk(mA) }); O.history.undo(c);
+    eq("Ctrl+Z puts the cage's mating records back", dam().matings.map(r => JSON.stringify(r)).join("|"), before);
+    // ---- slots and how they stand against the cage (the card has: male put in 12/01 with mB, plug 12/03 with the same male unless another is picked)
+    const rec = cur().rec; rec.maleIntroDate = "2026-12-01"; rec.maleUid = mB.uid; rec.maleTag = mB.tag; rec.plugDate = "2026-12-03"; rec.plugMaleUid = ""; rec.plugMaleTag = "";
+    const S = () => T.matingSlots(cur().rec), plan = i => T.matingPlan(S()[i], cur().info.dam);
+    eq("matingSlots: a regular card has a 'male put in' and a 'plug' slot; the plug's male is the one put in until another is picked", [S().map(s => `${s.id}/${s.kind}/${s.date}/${s.male && s.male.uid === mB.uid}`)], [["intro/intro/2026-12-01/true", "plug/plug/2026-12-03/true"]]);
+    rec.plugMaleUid = mA.uid; rec.plugMaleTag = mA.tag; eq("…picking another male for the plug overrides it", [S()[1].male.uid === mA.uid, S()[0].male.uid === mB.uid], [true, true]);
+    eq("matingPlan: the cage has that record with that male → ok (plug: the cage has mA, the card mA → ok too)", [plan(0).state, plan(1).state], ["ok", "ok"]);
+    rec.plugMaleUid = ""; rec.plugMaleTag = ""; eq("…a different male on the card than in the cage's record → partner (the cage lists mA, the plug's male is now mB)", [plan(1).state, plan(1).rec.date], ["partner", "2026-12-03"]);
+    rec.maleIntroDate = "2026-12-04"; eq("a date the cage does not have → missing, and the cage's own latest record of that kind is offered as `other`", [plan(0).state, plan(0).other && plan(0).other.date], ["missing", "2026-12-01"]);
+    rec.maleUid = ""; rec.maleTag = ""; eq("a date but no male → needmale (the male has to be chosen before it can go to the cage)", plan(0).state, "needmale");
+    rec.maleIntroDate = ""; eq("no date on the card → empty, with the cage's latest record of that kind as `last`", [plan(0).state, plan(0).last.date], ["empty", "2026-12-01"]);
+    const tr = T.ensureRec({ timed: true, matings: [{ male: "X1", maleUid: "u1", in: "2026-12-01", out: "", plug: "", confirmed: false, note: "" }, { male: "", in: "", out: "", plug: "2026-12-05", confirmed: false, note: "" }] });
+    eq("matingSlots: a timed card has an 'in' and a 'plug' slot for every mating chance, with that chance's male (none = no male)", [T.matingSlots(tr).map(s => `${s.id}/${s.kind}/${s.date}/${s.male ? s.male.uid + ":" + s.male.tag : "-"}`)],
+       [["t0in/intro/2026-12-01/u1:X1", "t0plug/plug//u1:X1", "t1in/intro//-", "t1plug/plug/2026-12-05/-"]]);
+    eq("matingPlan without a cage record of that kind → missing (a timed chance with a male) / needmale (without)", [T.matingPlan(T.matingSlots(tr)[0], { matings: [] }).state, T.matingPlan(T.matingSlots(tr)[3], { matings: [] }).state, T.matingPlan(T.matingSlots(tr)[0], null).state], ["missing", "needmale", "missing"]);
+  }
+  { // ---- 0.13: a mating recorded on the cage page comes into an empty “Male introduced” (with the male) unless it already produced pups
+    const c = fromMsj(), ros = () => T.roster(c);
+    const cg = c.cages.find(g => g.type === "breeding" && B.cageBreeding(g).dams.length), d = B.cageBreeding(cg).dams[0], uid = d.uid, cur = () => ros().find(x => x.info && x.info.dam.uid === uid);
+    const males = MH.pick.candidates(c, { sex: "M" }).filter(m => m.tag), mA = males[0];
+    O.setRecords(c, uid, { matings: [] }); delete T.ensureBreeding(c).dams[uid];   // a card of hers that has not looked at the cage yet (the shared colony's cards may already have)
+    // an older mating that already produced pups (a litter in the cage that is newer than it) is NOT brought into the card by itself; a mating newer than the litter is
+    const xl = ros().find(x => x.info && x.info.dam.uid && x.info.dam.uid !== uid && !x.rec.timed && x.info.cage.litters.length && x.info.cage.litters.every(l => l.dob)), ul = xl.info.dam.uid, Ld = xl.info.cage.litters[0].dob;
+    const curL = () => ros().find(x => x.info && x.info.dam.uid === ul), old = D.addDays(Ld, -25), mAL = MH.pick.candidates(c, { sex: "M" }).find(m => m.tag);
+    O.setRecords(c, ul, { matings: [{ date: old, hasPlug: false, partners: [mAL.tag], partnerUids: [mAL.uid] }] }); xl.rec.maleIntroDate = ""; xl.rec.sections = xl.rec.sections.filter(k => k !== "male"); xl.rec.src.intro = undefined;
+    eq("a ‘male put in’ record older than the dam's litter belongs to that litter: the card's ‘Male introduced’ stays empty, and the card has seen the record", [curL().rec.maleIntroDate, curL().rec.sections.includes("male"), curL().rec.src.intro], ["", false, old]);
+    O.mate(c, [mAL.uid], [ul], { date: D.addDays(Ld, 3), hasPlug: false });
+    eq("…a mating recorded after the litter is the next one: it comes into the card with its male", [curL().rec.maleIntroDate, curL().rec.maleUid, curL().rec.sections.includes("male")], [D.addDays(Ld, 3), mAL.uid, true]);
+    O.setRecords(c, uid, { matings: [] }); O.history.reset();
+    eq("a dam whose cage has no mating records leaves her card empty, with nothing remembered", [cur().rec.maleIntroDate, cur().rec.src.intro === undefined || cur().rec.src.intro === ""], ["", true]);
+    O.mate(c, [mA.uid], [uid], { date: "2026-12-01", hasPlug: false });
+    let r = cur().rec;
+    eq("a mating recorded on the cage page now fills the empty ‘Male introduced’: date, the male (uid + tag), the section, ‘recorded’", [r.maleIntroDate, r.maleUid, r.maleTag, r.sections.includes("male"), r.maleRecorded, r.src.intro], ["2026-12-01", mA.uid, mA.tag, true, true, "2026-12-01"]);
+    eq("…card and cage agree (ok), and looking again changes nothing", [T.matingPlan(T.matingSlots(cur().rec)[0], cur().info.dam).state, JSON.stringify(cur().rec) === JSON.stringify(r)], ["ok", true]);
+    r.maleIntroDate = ""; r.maleUid = ""; r.maleTag = ""; eq("clearing it on the card sticks (the cage's record is not pulled in again)", [cur().rec.maleIntroDate, cur().rec.maleUid], ["", ""]);
+    O.mate(c, [mA.uid], [uid], { date: "2026-12-03", hasPlug: true }); r = cur().rec;
+    eq("a plug recorded on the cage page fills ‘Plug date’ with the male of that record", [r.plugDate, r.plugMaleUid, r.plugMaleTag, r.sections.includes("plug"), r.plugSeen === true || r.plugSeen === false], ["2026-12-03", mA.uid, mA.tag, true, true]);
+    // the male's ear tag and genotype on a card are copies: kept current, and a legacy typed tag is linked when it is unique in the dam's mouseline
+    const tm = ros().find(x => x.rec.timed && x.info), mu = tm && MH.pick.candidates(c, { sex: "M", strain: tm.strain }).find(m => m.tag && m.genotype && MH.pick.candidates(c, { sex: "M" }).filter(y => y.tag === m.tag).length === 1);
+    if (tm && mu) {
+      tm.rec.matings = [{ male: mu.tag, maleGeno: "old text", in: "", out: "", plug: "2026-12-03", confirmed: false, note: "" }];
+      let mt = ros().find(x => x.key === tm.key).rec.matings[0];
+      eq("a timed mating with only a typed male # is linked to that male, and his genotype is a copy of the mouse's", [mt.maleUid, mt.male, mt.maleGeno], [mu.uid, mu.tag, mu.genotype]);
+      O.editMice(c, [mu.uid], { tag: "ZZ-9", genotype: "G/G" }); mt = ros().find(x => x.key === tm.key).rec.matings[0];
+      eq("…re-tag or re-genotype the male and the card follows (the calendar text and the male-usage table use these copies)", [mt.male, mt.maleGeno], ["ZZ-9", "G/G"]);
+    }
+    eq("lookup: a living mouse, a sacrificed one, and nobody", [(MH.pick.lookup(c, mA.uid) || {}).archived, (MH.pick.lookup(c, "nope") || null)], [false, null]);
+    O.sacMice(c, [mA.uid], { date: "2026-11-06", reason: "t" }); eq("…a sacrificed male is still found (so a card keeps its link)", [(MH.pick.lookup(c, mA.uid) || {}).archived, (MH.pick.lookup(c, mA.uid) || {}).tag], [true, mA.tag]);
+  }
+  { // ---- 0.13: the step-wise chooser — same mouseline first, “Other mouselines ▸”, then the mouseline's animals / cages
+    const c = fromMsj(), P = MH.pick, host = document.createElement("div"); document.body.append(host);
+    const txt = w => [...w.el.querySelectorAll(".dr-item")].map(b => b.firstChild.textContent), step = w => (w.el.querySelector(".dr-step") || {}).textContent, panelOpen = w => !w.el.querySelector(".dr-panel").hidden;
+    const click = (w, label) => { const b = [...w.el.querySelectorAll(".dr-item")].find(x => x.firstChild.textContent === label); if (!b) throw new Error("no item " + label + " in " + JSON.stringify(txt(w))); b.click(); };
+    const withMales = c.strains.map(s => s.name).filter(n => P.candidates(c, { sex: "M", strain: n }).length);
+    const home = withMales[0], other = withMales[1], hm = P.candidates(c, { sex: "M", strain: home }), om = P.candidates(c, { sex: "M", strain: other });
+    let got = null; const w = P.widget(c, { sex: "M", strain: home, onchange: v => { got = v; } }); host.append(w.el);
+    eq("chooser: closed to start with; the button says what to pick", [panelOpen(w), w.el.querySelector(".dr-btn").textContent.includes("choose a male")], [false, true]);
+    w.el.querySelector(".dr-btn").click();
+    eq("step 1 lists the males of the SAME mouseline (each once), ‘— none —’ first and ‘Other mouselines ▸’ last", [panelOpen(w), step(w), txt(w).length, txt(w)[0], txt(w).filter(t => t === "Other mouselines ▸").length, txt(w).filter(t => t.startsWith("✎")).length], [true, "1", 1 + hm.length + 1 + 1, "— none —", 1, 1]);
+    eq("…the males of other mouselines are not in it", om.every(x => !txt(w).includes(P.label(x))), true);
+    click(w, "Other mouselines ▸");
+    eq("step 2 lists the OTHER mouselines (with how many males each has) and a way back", [step(w), txt(w)[0], txt(w).includes(home), txt(w).includes(other)], ["2", "◂ " + home, false, true]);
+    eq("…the number next to a mouseline is its number of males", [...w.el.querySelectorAll(".dr-item")].find(b => b.firstChild.textContent === other).querySelector(".dr-sub").textContent, String(om.length));
+    click(w, other);
+    eq("step 3 lists that mouseline's males only, with ‘◂ Other mouselines’ to go back", [step(w), txt(w)[0], txt(w).length, om.every(x => txt(w).includes(P.label(x)))], ["3", "◂ Other mouselines", 1 + om.length, true]);
+    click(w, "◂ Other mouselines"); eq("back from step 3 → step 2 → step 1", [step(w)], ["2"]); click(w, "◂ " + home); eq("…step 1 again", step(w), "1");
+    click(w, "Other mouselines ▸"); click(w, other); click(w, P.label(om[0]));
+    eq("choosing a male from another mouseline closes the panel, fires onchange with {uid, tag} and shows him on the button (his mouseline in brackets)", [panelOpen(w), got, w.get(), w.el.querySelector(".dr-btn").textContent.includes(`[${other}]`)], [false, [{ uid: om[0].uid, tag: om[0].tag }], [{ uid: om[0].uid, tag: om[0].tag }], true]);
+    w.el.querySelector(".dr-btn").click(); click(w, "— none —"); eq("‘— none —’ clears the choice", [w.get(), got], [[], []]);
+    // the dam's own cage first
+    const inCage = hm[0]; const w2 = P.widget(c, { sex: "M", strain: home, cage: inCage.cage }); host.append(w2.el); w2.el.querySelector(".dr-btn").click();
+    eq("with the dam's cage given, its own males come first under ‘In this cage’, the rest of the mouseline under their own heading", [[...w2.el.querySelectorAll(".dr-sec")].map(x => x.textContent), txt(w2).indexOf(P.label(inCage)) < txt(w2).indexOf("Other mouselines ▸")], [["In this cage", "Same mouseline, other cages"].slice(0, hm.some(x => x.cage !== inCage.cage) ? 2 : 1), true]);
+    // several partners: chips, the panel offers more
+    let list = null; const w3 = P.widget(c, { sex: "M", strain: home, multiple: true, onchange: v => { list = v; } }); host.append(w3.el);
+    w3.el.querySelector(".dr-btn").click(); click(w3, P.label(hm[0])); eq("multiple: a pick becomes a chip and the button is ready for the next one", [list.length, w3.el.querySelectorAll(".pk-chip").length, w3.el.querySelector(".dr-btn").textContent.includes("add a male")], [1, 1, true]);
+    // a cage, chosen the same way
+    const cageHome = c.strains.map(s => s.name).find(n => c.cages.filter(g => g.strain === n).length > 2), cs = c.cages.filter(g => g.strain === cageHome), cd = P.cageDrill(c, { strain: cageHome, exclude: [cs[0].id] }); host.append(cd.el);
+    cd.el.querySelector(".dr-btn").click();
+    eq("cage chooser, step 1: ‘— none —’, the cages of the same mouseline without the cage the mice come from, and ‘Other mouselines ▸’", [step(cd), txt(cd)[0], txt(cd).filter(t => t.includes(" — ")).length, txt(cd).some(t => t.startsWith(cs[0].id + " ")), txt(cd).some(t => t.startsWith(cs[1].id + " ")), txt(cd).includes("Other mouselines ▸")], ["1", "— none —", cs.length - 1, false, true, true]);
+    const otherStrain = c.strains.map(s => s.name).find(n => n !== cageHome && c.cages.some(g => g.strain === n)), oc = c.cages.filter(g => g.strain === otherStrain);
+    click(cd, "Other mouselines ▸"); click(cd, otherStrain); eq("…other mouselines ▸ their cages (step 3)", [step(cd), txt(cd).length], ["3", 1 + oc.length]);
+    click(cd, txt(cd)[1]); eq("choosing a cage returns its id as the value", [cd.get(), panelOpen({ el: cd.el })], [[oc.slice().sort((a, b) => String(a.short).localeCompare(String(b.short), undefined, { numeric: true }))[0].id], false]);
+    host.remove();
+  }
+  { // ---- 0.14: the father of a new litter — the first male of the dam's latest mating record; ⚠ when that record is more than 20 days from the DOB; "father is correct" turns it off
+    const c = fromMsj(), P = MH.pick, host = document.createElement("div"); document.body.append(host);
+    const home = c.strains.map(s => s.name).find(n => P.candidates(c, { sex: "M", strain: n }).filter(x => x.tag).length >= 2), ms = P.candidates(c, { sex: "M", strain: home }).filter(x => x.tag), mA = ms[0], mB = ms[1];
+    const rec = (date, ...m) => ({ date, hasPlug: false, partners: m.map(x => x.tag), partnerUids: m.map(x => x.uid) });
+    const dam = { matings: [rec("2026-10-01", mA), rec("2026-10-03", mB, mA)] };
+    eq("father rule: the first male of her LATEST mating record (not the first record, not the second male)", [P.sireOf(c, dam, home).male, P.sireOf(c, dam, home).rec.date], [{ uid: mB.uid, tag: mB.tag }, "2026-10-03"]);
+    eq("…no dam, no records: nobody, no record", [P.sireOf(c, null, home), P.sireOf(c, { matings: [] }, home)], [{ rec: null, male: null }, { rec: null, male: null }]);
+    eq("…a male that is only a typed tag stays a tag (no link)", [P.sireOf(c, { matings: [{ date: "2026-10-03", hasPlug: false, partners: ["ZZ-nobody"], partnerUids: [] }] }, home).male], [{ uid: "", tag: "ZZ-nobody" }]);
+    const r3 = dam.matings[1];
+    eq("the limit is 20 days", P.FATHER_WARN_DAYS, 20);
+    eq("warning: exactly 20 days from the DOB (either side) is fine; 21 days is not", [P.sireWarning(r3, "2026-10-23"), P.sireWarning(r3, "2026-09-13") === "", P.sireWarning(r3, "2026-10-24") !== "", P.sireWarning(r3, "2026-09-12") !== ""], ["", true, true, true]);
+    eq("warning text: names the record's date and how many days before / after the DOB", [P.sireWarning(r3, "2026-11-05"), P.sireWarning(r3, "2026-09-10")],
+      ["Her latest mating record is 10/3, 33 days before the DOB — check that he is the father.", "Her latest mating record is 10/3, 23 days after the DOB — check that he is the father."]);
+    eq("warning: no record / no or half-typed DOB = nothing to say", [P.sireWarning(null, "2026-11-05"), P.sireWarning(r3, ""), P.sireWarning(r3, "2026-11"), P.sireWarning({ date: "" }, "2026-11-05")], ["", "", "", ""]);
+    // the form field
+    const items = w => [...w.querySelectorAll(".dr-item")], pickMale = x => { host.querySelector(".dr-btn").click(); items(host).find(b => b.firstChild.textContent === P.label(x)).click(); };
+    const fp = P.fatherPick(c, { dam, strain: home, cage: mA.cage, dob: "2026-10-23" }); host.append(fp.el);
+    const line = () => fp.el.querySelector(".father-warn"), shown = () => !line().hidden, say = () => line().querySelector(".fw-txt").textContent;
+    eq("father field: pre-set to the suggestion; 20 days from the DOB → no ⚠", [fp.get(), shown(), fp.warning(), fp.dirty()], [[{ uid: mB.uid, tag: mB.tag }], false, "", false]);
+    fp.setDob("2026-11-05"); eq("…the DOB moves to 33 days → ⚠ shows (starts with ⚠, says 33 days before)", [shown(), say().startsWith("⚠ "), say().includes("33 days before the DOB"), fp.warning() !== ""], [true, true, true, true]);
+    const chk = line().querySelector("input[type=checkbox]"); chk.click();
+    eq("‘father is correct’ turns the warning off: ✓ Father confirmed, green, no warning text for the form", [say(), line().classList.contains("ok"), fp.warning()], ["✓ Father confirmed.", true, ""]);
+    chk.click(); eq("…unticking brings it back", [shown(), line().classList.contains("ok"), fp.warning() !== ""], [true, false, true]);
+    pickMale(mA); eq("choosing another male ends the warning (the choice is yours) and the picker is dirty", [shown(), fp.get(), fp.dirty()], [false, [{ uid: mA.uid, tag: mA.tag }], true]);
+    pickMale(mB); eq("…choosing the suggested male again brings it back", [shown(), fp.get()[0].uid], [true, mB.uid]);
+    fp.setDob(""); eq("…an empty or incomplete DOB: no ⚠", shown(), false); fp.setDob("2026-11-05");
+    host.querySelector(".dr-btn").click(); items(host).find(b => b.firstChild.textContent === "— none —").click(); eq("‘— none —’ (father unknown) ends the warning too", [shown(), fp.get()], [false, []]);
+    const fp2 = P.fatherPick(c, { dam: { matings: [] }, strain: home, dob: "2026-11-05" }), l2 = fp2.el.querySelector(".father-warn");
+    eq("no mating record: no father and nothing to warn about", [fp2.get(), l2.hidden, fp2.warning(), fp2.suggested.rec], [[], true, "", null]);
+    const fp3 = P.fatherPick(c, { dam: { matings: [{ date: "2026-10-03", hasPlug: false, partners: ["ZZ-nobody"], partnerUids: [] }] }, strain: home, dob: "2026-11-05" });
+    eq("a typed-only father is warned about too (compared by tag)", [fp3.get(), fp3.el.querySelector(".father-warn").hidden], [[{ uid: "", tag: "ZZ-nobody" }], false]);
+    // a form field can follow another one (the DOB → the warning)
+    let seen = []; MH.dom.form("t", [{ key: "d", label: "d", type: "date", value: "2026-10-01", onchange: v => seen.push(v) }, { key: "k", label: "k", type: "checkbox", onchange: v => seen.push(v) }], () => {});
+    const ovl = [...document.querySelectorAll(".overlay")].pop(), di = ovl.querySelector("input[type=date]"), ki = ovl.querySelector("input[type=checkbox]");
+    di.value = "2026-10-05"; di.dispatchEvent(new Event("input")); ki.click();
+    eq("a form field's onchange reports the new value (text input / date, and a checkbox as true / false)", seen.filter((v, i) => i === 0 || v !== seen[i - 1]), ["2026-10-05", true]);
+    [...ovl.querySelectorAll("button")].find(b => b.textContent === "Cancel").click(); host.remove();
+  }
   { // two litters in one cage: a card that follows the OLDER litter is not “changed” and must not overwrite the newer one
     const c = fromMsj(), ros = () => T.roster(c), e0 = ros().find(x => x.info && x.info.dam.uid && !x.rec.timed && !x.info.cage.litters.length && !x.manual);
     const CG = e0.cageId, uid = e0.info.dam.uid, cur = () => ros().find(x => x.info && x.info.dam.uid === uid);

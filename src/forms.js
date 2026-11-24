@@ -139,12 +139,13 @@
   function moveMice(S, uids, after) {
     const col = S.colony, locs = uids.map(u => O.locate(col, u)).filter(Boolean); if (!locs.length) return;
     const from = new Set(locs.map(l => l.cage.id));
-    const opts = col.cages.filter(c => !(from.size === 1 && from.has(c.id))).sort((a, b) => a.strain.localeCompare(b.strain) || a.short.localeCompare(b.short, undefined, { numeric: true }))
-      .map(c => ({ value: c.id, label: `${c.strain} — ${c.id} (${c.mice.length} mice)` }));
+    /* the destination is chosen in steps: the cages of the mice's own mouseline first, "Other mouselines" for another one, then the cages of that mouseline */
+    const home = locs[0].mouse.strain || locs[0].cage.strain, picker = MH.pick.cageDrill(col, { strain: home, exclude: from.size === 1 ? [...from] : [] });
     form(`Move ${plural(locs.length, "mouse")}`, [
-      { key: "to", label: "To cage", type: "select", options: [{ value: "", label: "— choose —" }, ...opts] },
+      { key: "to", label: "To cage", type: "custom", widget: picker, hint: "Same mouseline first — “Other mouselines ▸” steps to another mouseline and then to its cages." },
       { key: "newId", label: "…or a new cage ID", hint: "Creates the cage in the same mouseline as the first mouse." }],
     (v, close) => {
+      v.to = v.to[0] || "";
       if (!v.to && !v.newId) throw new Error("Choose a cage or enter a new cage ID.");
       const target = v.newId ? null : O.cageById(col, v.to);
       /* a male cage takes only males, a female cage only females (a NEW cage's type comes from the first letters of its number) */
@@ -161,32 +162,41 @@
   function mate(S, uids, after) {
     const col = S.colony, ms = uids.map(u => O.locate(col, u)).filter(Boolean).map(l => l.mouse);
     const males = ms.filter(m => m.sex === "M"), females = ms.filter(m => m.sex === "F");
-    if (!males.length || !females.length) { alert("Tick at least one male and one female in the cage, then press Mate."); return; }
-    const run = (v) => { O.mate(col, males.map(m => m.uid), females.map(m => m.uid), v); S.sel.clear(); after(`Mating recorded: ${females.map(tagOf).join(", ")} × ${males.map(tagOf).join(", ")}`); };
+    if (!ms.length) { alert("Tick the female — and the male too, if he is in the cage — then press Mate."); return; }
+    /* the mice you ticked are filled in; either side can be completed (or changed) from the step-wise lists: the same mouseline first, then other mouselines.
+       So a male that lives in another cage does not have to be ticked. */
+    const lead = O.locate(col, (females[0] || males[0]).uid), home = lead.mouse.strain || lead.cage.strain, as = m => ({ uid: m.uid, tag: m.tag });
+    const fw = MH.pick.widget(col, { sex: "F", strain: home, cage: lead.cage.id, multiple: true, value: females.map(as), placeholder: "+ add a female …" });
+    const mw = MH.pick.widget(col, { sex: "M", strain: home, cage: lead.cage.id, multiple: true, value: males.map(as), placeholder: "+ add a male …" });
+    const run = (fs, mls, v) => { O.mate(col, mls.map(m => m.uid), fs.map(m => m.uid), v); S.sel.clear(); after(`Mating recorded: ${fs.map(tagOf).join(", ")} × ${mls.map(tagOf).join(", ")}`); };
     form("Mate", [
+      { key: "females", label: "Female(s)", type: "custom", widget: fw, required: true },
+      { key: "males", label: "Male(s)", type: "custom", widget: mw, required: true, hint: "Several males: the father of the pups stays unclear." },
       { key: "date", label: "Mating date", type: "date", value: today(), required: true },
-      { key: "hasPlug", label: "Plug seen", type: "checkbox" }],
+      { key: "hasPlug", label: "Plug seen", type: "checkbox", hint: "Leave it off for the day the male is put in; tick it on the plug day (the cage and the Breeding card keep both)." }],
     v => {
-      if (males.length > 1) confirmBox("Multiple males selected", "You have selected multiple males. Father lineage for the offspring will be unclear. Do you want to continue?", "Continue", () => run(v));
-      else run(v);
-    }, { intro: `♀ ${females.map(tagOf).join(", ")}  ×  ♂ ${males.map(tagOf).join(", ")}`, okLabel: "Record mating" });
+      if ([...v.females, ...v.males].some(x => !x.uid)) throw new Error("Choose the mice from the lists: an ear tag that is not in the colony cannot be mated.");
+      const fs = v.females.map(x => ({ uid: x.uid, tag: x.tag })), mls = v.males.map(x => ({ uid: x.uid, tag: x.tag }));
+      if (mls.length > 1) confirmBox("Multiple males selected", "You have selected multiple males. Father lineage for the offspring will be unclear. Do you want to continue?", "Continue", () => run(fs, mls, v));
+      else run(fs, mls, v);
+    }, { intro: "Female(s) × male(s). The mice you ticked are already filled in.", okLabel: "Record mating", wide: true });
   }
   function newPups(S, cageId, after) {
     const col = S.colony, c = O.cageById(col, cageId); if (!c) return;
     const dams = c.mice.filter(m => m.sex === "F");
-    const lastM = dams.length === 1 && dams[0].matings.length ? dams[0].matings[dams[0].matings.length - 1] : null;   // her latest mating -> suggested father
-    const sire = lastM ? MH.pick.resolve(col, lastM.partners[0] || "", (lastM.partnerUids || [])[0] || "", { sex: "M", strain: c.strain }) : null;
+    /* the father: her latest mating (when she is the only female in the cage), with a ⚠ + "father is correct" box when that mating is more than 20 days from the DOB */
+    const fp = MH.pick.fatherPick(col, { dam: dams.length === 1 ? dams[0] : null, strain: c.strain, cage: c.id, dob: today() }), lastM = fp.suggested.rec;
     form(`New pups in cage ${c.short}`, [
       { key: "motherUid", label: "Mother", type: "select", options: [{ value: "", label: "(unknown)" }, ...dams.map(m => ({ value: m.uid, label: tagOf(m) }))], value: dams.length === 1 ? dams[0].uid : "" },
-      { key: "father", label: "Father", type: "custom", widget: MH.pick.widget(col, { sex: "M", strain: c.strain, value: sire ? [sire] : [] }), hint: lastM ? "Taken from her latest mating — change it if wrong. Leave empty if unknown." : "Pick from the colony. Leave empty if unknown." },
+      { key: "father", label: "Father", type: "custom", widget: fp, hint: lastM ? "Taken from her latest mating — change it if wrong. Leave empty if unknown." : "Pick from the colony. Leave empty if unknown." },
       { key: "count", label: "Number of pups", type: "number", min: 1, step: 1, required: true },
-      { key: "dob", label: "Date of birth", type: "date", value: today(), required: true },
+      { key: "dob", label: "Date of birth", type: "date", value: today(), required: true, onchange: iso => fp.setDob(iso) },
       { key: "notes", label: "Notes", type: "textarea" }],
     v => { const { father, ...rest } = v; O.addPups(col, cageId, { ...rest, fatherTag: father[0] ? father[0].tag : "", fatherUid: father[0] ? father[0].uid : "" }); S.open.add(cageId); after(`Added litter of ${v.count} to cage ${c.short}`); }, { okLabel: "Add pups", wide: true });
   }
   function editLitter(S, cageId, litterUid, after) {
     const c = O.cageById(S.colony, cageId), l = c && c.litters.find(x => x.uid === litterUid); if (!l) return;
-    const cur = MH.pick.resolve(S.colony, l.fatherTag, l.fatherUid, { sex: "M", strain: c.strain }), fw = MH.pick.widget(S.colony, { sex: "M", strain: c.strain, value: cur ? [cur] : [] });
+    const cur = MH.pick.resolve(S.colony, l.fatherTag, l.fatherUid, { sex: "M", strain: c.strain }), fw = MH.pick.widget(S.colony, { sex: "M", strain: c.strain, cage: c.id, value: cur ? [cur] : [] });
     form("Edit litter", [
       { key: "dob", label: "Date of birth", type: "date", value: l.dob, required: true },
       { key: "count", label: "Number of pups", type: "number", min: 1, step: 1, value: l.count, required: true },
@@ -312,7 +322,7 @@
           if (cd.type === "partners") {   // mating partners: pick males from the colony (mouseline -> ear tag) so the family tree is stored, not just a typed number
             const same = (r.partnerUids || []).length === (r.partners || []).length;
             const val = (r.partners || []).map((t, k) => MH.pick.resolve(col, t, same ? r.partnerUids[k] : "", { sex: "M", strain: m.strain })).filter(Boolean);
-            const w = MH.pick.widget(col, { sex: "M", strain: m.strain, multiple: true, value: val, onchange: v => { r.partners = v.map(x => x.tag); r.partnerUids = v.map(x => x.uid); } });
+            const w = MH.pick.widget(col, { sex: "M", strain: m.strain, cage: loc.cage.id, multiple: true, value: val, onchange: v => { r.partners = v.map(x => x.tag); r.partnerUids = v.map(x => x.uid); } });
             return h("td", null, w.el);
           }
           const inp = h("input", { type: cd.type === "checkbox" ? "checkbox" : cd.type === "date" ? "date" : cd.type === "time" ? "time" : "text", placeholder: cd.ph || "", style: cd.w ? `width:${cd.w}px` : "" });

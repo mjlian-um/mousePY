@@ -36,10 +36,10 @@ Litter: DOB, count, mother, father, notes.
 | Sacrificed list: edit, **restore** a row, **clean up** records before a date | ✅ (Archive tab) |
 | Mouse info panel (ID, gender, mouseline, DOB, genotype, fur, cage, **Mother / Father links**, notes) — for a sacrificed mouse too | ✅ Archive tab: click a row; parents are links (follow the family tree, ← back), plus offspring and mating / weight / injection records. MouseJ's list also shows Weight / Injection / Recent mating columns: they are in the panel, not as columns |
 | *(new, not in MouseJ)* **Rack** page: racks × rows × columns (Settings), each rack with its own name, size and row / column names (numbers or letters filled in from a start, either direction, or a list); every cage with its strain, number and category; the cage page shows its location (*Rack 2, slot 4A*) | ✅ shared in the data file; cage places are undoable |
-| Drag mouse between cages (confirm when changing mouseline) | ✅ as "Move to cage…" (drag-and-drop ⏳) |
-| **Mate** (select male(s)+female(s); warns "multiple males → father unclear"; adds a mating record) | ✅ |
+| Drag mouse between cages (confirm when changing mouseline) | ✅ as "Move to cage…": the destination is chosen in **steps** (cages of the same mouseline → *Other mouselines ▸* → that mouseline's cages); drag-and-drop ⏳ |
+| **Mate** (select male(s)+female(s); warns "multiple males → father unclear"; adds a mating record) | ✅ the ticked mice are filled in; either side can be completed from step-wise lists (same mouseline first, the dam's own cage first), so a male in another cage need not be ticked |
 | Pregnant checkbox | ✅ |
-| **Pups** (new litter: mother, father from her partners or none, count) | ✅ |
+| **Pups** (new litter: mother, father from her partners or none, count) | ✅ the father is pre-set to the first male of her latest mating record, with a ⚠ ("father is correct" box) when that record is more than 20 days from the DOB; the Breeding card's "add litter to cage" asks the same way |
 | **Wean** (litter → individual mice) | ✅ **simplified for your routine:** number of males / females + the cage for each (any number of cages, new cage names are created); no ID / genotype applied, added later with Edit |
 | **Record** window (mating / weight / injection grids, add & delete rows) | ✅ (weights now also carry a time and how they were measured) |
 | *(new, not in MouseJ)* **⚖ Weigh on the Mac trackpad**: weigh a cage's mice one after the other, each reading goes into the mouse's weight records with date + time; also from a dam's weight log on the Breeding tab | ✅ code + simulated tests · ⏳ not yet tried on a real Mac |
@@ -75,8 +75,8 @@ Note: your breeding tracker treats a male as "adult/stud-capable" at **42 d**, M
 | Your tracker | mousePY |
 |---|---|
 | Strain sections, dam cards, ★ follow / plug-f/u buttons in the corner, **Stage row (no plug/preg · plug+ · preg · kids+)** above the weights with the preg / kids colours, notes, folding, Summaries / Follow-ups views | ✅ |
-| Regular breeding: male set-up, plug date (+ unsure), pregnancy status, pups / DOB / counts, E12.5 · target DOB · wean P21 | ✅ |
-| Timed matings: several chances per dam, in / out / plug, confirm at E12.5, not-pregnant, stage table, male-usage table | ✅ |
+| Regular breeding: male set-up, plug date (+ unsure), pregnancy status, pups / DOB / counts, E12.5 · target DOB · wean P21 | ✅ the **male is picked from the colony** (step-wise list) in *Male introduced*, and passed over to *Plug date* (changeable); card and cage page share **one mating record** (a date + male on the card is written to the cage page; a mating recorded on the cage page comes into an empty card) |
+| Timed matings: several chances per dam, in / out / plug, confirm at E12.5, not-pregnant, stage table, male-usage table | ✅ the male of each chance is picked from the colony (replaces *male #* / *male genotype*; ear tag and genotype follow the mouse); in / plug go to the cage page's mating records too |
 | Weight log (today editable, last 7 days, no ▲▼ arrows on the box) | ✅ |
 | Breeding pups ⚠ cage-vs-record warning with **use cage data** and **Update cage** / remove litter (asks first, undoable) | ✅ new |
 | 4-week calendar, legend filters, select events → `.ics`; per-cage / per-strain `.ics` | ✅ (same event IDs as before, so re-importing updates rather than duplicates) |

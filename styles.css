@@ -201,12 +201,37 @@ body.ro main{box-shadow:inset 0 0 0 3px var(--warn-line)}
 .modal h3{margin:0 0 10px;font-size:16px} .modal h4.sec{margin:12px 0 4px}
 .form-grid{display:grid;gap:9px}
 .fld{display:flex;flex-direction:column;gap:3px;font-size:12px;color:var(--muted)}
-/* mouse picker (mouseline -> ear tag) */
+/* mouse / cage picker: a step-wise panel (same mouseline -> other mouselines -> their animals / cages) */
 .pk{display:flex;flex-direction:column;gap:5px;min-width:0}
-.pk-row{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
-.pk-row select,.pk-row input:not([type=checkbox]){font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:4px 6px;max-width:100%}
-.pk-row select:last-of-type{min-width:0;flex:1 1 220px}
-.pk-row select:first-of-type{flex:0 1 190px;min-width:0}
+.pk-row{display:flex;flex-wrap:wrap;gap:6px;align-items:flex-start}
+.pk-row input:not([type=checkbox]){font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:4px 6px;max-width:100%}
+.pk-row .dr{flex:1 1 260px}
+/* the ⚠ under a pre-filled father (his mating record is more than 20 days from the DOB) with the "father is correct" tick box that turns it off */
+.pk-father{display:flex;flex-direction:column;gap:6px;min-width:0}
+.father-warn{display:flex;flex-wrap:wrap;gap:4px 12px;align-items:center;padding:5px 8px;border:1px solid var(--note-line);background:var(--note-bg);color:var(--note-ink);border-radius:6px;font-size:12px}
+.father-warn[hidden]{display:none}
+.father-warn .fw-ok{display:flex;gap:5px;align-items:center;cursor:pointer;color:var(--ink)}
+.father-warn.ok{border-color:var(--green);color:var(--green)}
+.dr{position:relative;min-width:0;max-width:100%}
+.dr-btn{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;text-align:left;font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:4px 8px;cursor:pointer}
+.dr-btn.open{border-color:var(--accent,#2563eb)}
+.dr-txt{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.dr-car{color:var(--muted);font-size:11px}
+.dr-panel{margin-top:4px;border:1px solid var(--line);border-radius:8px;background:var(--panel);box-shadow:0 4px 14px rgba(0,0,0,.18);overflow:hidden}
+.dr-panel[hidden]{display:none}
+.dr-crumb{padding:5px 8px;font-size:12px;color:var(--muted);border-bottom:1px solid var(--line);display:flex;gap:6px;align-items:center}
+.dr-step{display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;border-radius:50%;background:var(--chip);color:var(--ink);font-size:10px;font-weight:700}
+.dr-list{max-height:230px;overflow:auto;display:flex;flex-direction:column}
+.dr-item{display:flex;justify-content:space-between;gap:8px;align-items:center;width:100%;text-align:left;font:inherit;font-size:13px;color:var(--ink);background:transparent;border:0;border-bottom:1px solid var(--line);padding:6px 10px;cursor:pointer}
+.dr-item:hover,.dr-item:focus-visible{background:var(--chip);outline:none}
+.dr-item.on{font-weight:700}
+.dr-item.next{color:var(--accent,#2563eb);font-weight:600}
+.dr-item.back{color:var(--muted)}
+.dr-item.zero{opacity:.5}
+.dr-item.extra{color:var(--muted);font-style:italic}
+.dr-sub{color:var(--muted);font-size:11px;white-space:nowrap}
+.dr-sec{padding:4px 10px;font-size:11px;font-weight:700;letter-spacing:.03em;text-transform:uppercase;color:var(--muted);background:var(--bg);border-bottom:1px solid var(--line)}
+.dr-empty{padding:8px 10px;color:var(--muted);font-size:12px}
 .pk-arch{display:inline-flex;gap:4px;align-items:center;font-size:12px;color:var(--muted);white-space:nowrap}
 .pk-chips{display:flex;flex-wrap:wrap;gap:5px}
 .pk-chip{display:inline-flex;align-items:center;gap:4px;padding:1px 4px 1px 9px;border-radius:12px;background:var(--chip);color:var(--ink);font-size:12px}
