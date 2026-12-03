@@ -143,6 +143,7 @@ class MacTrackpad(Trackpad):
         self._thread = None      # the thread that owns the device and pumps the run loop
         self._pumping = False
         self._started_evt = None
+        self.frame_hook = None   # optional fn(touches, n, timestamp), called on the device thread for every frame (diagnostics only)
         self._load()
 
     # -- loading the private library
@@ -263,6 +264,8 @@ class MacTrackpad(Trackpad):
             def on_frame(device, touches, n, timestamp, frame):
                 try:
                     self._on_frame(n, touches[0].pressure if n > 0 else 0.0)
+                    if self.frame_hook is not None:       # host/probe_trackpad.py: sees every contact of every frame
+                        self.frame_hook(touches, n, timestamp)
                 except Exception as e:  # never let an exception cross back into C
                     self.error = f"{type(e).__name__}: {e}"
 

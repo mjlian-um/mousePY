@@ -11,15 +11,19 @@
      ready     -> zeroed, nothing on the pad          "Put the mouse (in its cup) on the pad"
      weighing  -> a load is on, reading settling      progress bar: stable for `holdMs` within ±`tolG`
      done      -> stable: result = mean of the stable window
-     removal   -> result was taken; waiting for the load to be lifted before the next one                                                       */
+     removal   -> result was taken; waiting for the load to be lifted before the next one
+
+   Losing the touch for a moment does NOT void the zero: a load dropped into a bowl with a rubber stylus beside it jolts the stylus off the pad
+   for a fraction of a second. Before, one "no touch" reading threw the zero away, and the next touch zeroed again WITH the load on the pad
+   (so the load read 0). Now a gap shorter than `dropMs` is ignored and everything goes on as before; only a longer gap voids the zero.     */
 (function (MH) {
-  const DEFAULTS = { holdMs: 3000, tolG: 2, tareMs: 1500, minLoadG: 3, factor: 1, smoothMs: 300 };
+  const DEFAULTS = { holdMs: 3000, tolG: 2, tareMs: 1500, minLoadG: 3, factor: 1, smoothMs: 300, dropMs: 1500 };
   const mean = a => a.reduce((s, x) => s + x, 0) / (a.length || 1);
   const round1 = x => Math.round(x * 10) / 10;
 
   function createWeigher(opts) {
     const o = { ...DEFAULTS, ...(opts || {}) };
-    let phase = "nofinger", baseline = null, win = [], recent = [], last = null, result = null;
+    let phase = "nofinger", baseline = null, win = [], recent = [], last = null, result = null, lostAt = null;
 
     /* keep the longest recent run of samples whose spread is within tolerance */
     function push(t, g) {
@@ -47,8 +51,13 @@
       /* one reading: {t: ms, touching: bool, raw: grams as reported} */
       feed(s) {
         const touching = !!s.touching, raw = (Number(s.raw) || 0) * o.factor;
+        if (!touching && baseline != null) {             // zeroed, and the touch is gone: a short gap (a jolt) is ignored, a long one voids the zero
+          if (lostAt == null) lostAt = s.t;
+          if (s.t - lostAt < o.dropMs) return { ...snap(true, smoothRaw() - baseline), lost: true };   // hold the last reading; phase, zero and window unchanged
+        }
+        lostAt = touching ? null : lostAt;
         last = touching ? { t: s.t, raw } : null;
-        if (!touching) { baseline = null; recent = []; reset("nofinger"); result = null; return snap(false, 0); }   // finger lifted: the zero is void
+        if (!touching) { baseline = null; recent = []; reset("nofinger"); result = null; lostAt = null; return snap(false, 0); }   // finger lifted for good: the zero is void
         recent.push({ t: s.t, raw }); while (recent.length > 1 && recent[0].t < s.t - 2000) recent.shift();
         if (phase === "nofinger") reset("taring");
         if (phase === "taring") {
@@ -77,7 +86,7 @@
       /* "Zero": the current reading (finger + cup...) becomes 0 */
       zero() {
         if (!last) return false;
-        baseline = smoothRaw(); result = null; reset("ready"); return true;
+        baseline = smoothRaw(); result = null; lostAt = null; reset("ready"); return true;
       },
       /* "Record now": take what is on the pad without waiting for it to settle (a restless mouse never does) */
       takeNow() {

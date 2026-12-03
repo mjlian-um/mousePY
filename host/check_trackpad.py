@@ -22,7 +22,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import trackpad  # noqa: E402
 
-TARE_S, HOLD_S, TOL_G, MIN_LOAD_G = 1.5, 3.0, 2.0, 3.0      # the same numbers the weighing window uses (src/scale.js)
+TARE_S, HOLD_S, TOL_G, MIN_LOAD_G, DROP_S = 1.5, 3.0, 2.0, 3.0, 1.5   # the same numbers the weighing window uses (src/scale.js)
 SIM_FINGER_AT, SIM_LOAD = 1.0, (4.0, 9.0)                   # --fake only: finger (12 g) on from 1 s, a 25 g load from 4 s to 9 s
 
 
@@ -52,17 +52,23 @@ def run(args, out=print) -> int:
     start = time.monotonic()
     touching_since, tare, baseline = None, [], None
     win, last_print, frames_seen, max_raw, said_blocked = [], 0.0, 0, 0.0, False
+    lost_at = None              # a touch lost for less than DROP_S (a jolt) keeps the zero, as in the weighing window
     try:
         while time.monotonic() - start < args.seconds:
             time.sleep(0.05)
             now, r = time.monotonic(), tp.read()
             frames_seen, raw = r["frames"], float(r["grams"])
             max_raw = max(max_raw, raw)
-            if not r["touching"]:
+            if not r["touching"] and baseline is not None and (lost_at is None or now - lost_at < DROP_S):
+                lost_at = lost_at or now                # short gap: keep the zero and wait
+            elif not r["touching"]:
                 if baseline is not None:
-                    out("   finger lifted - the zero is void; rest a finger on the pad again")
-                touching_since, tare, baseline, win = None, [], None, []
+                    out(f"   touch gone for more than {DROP_S:g} s - the zero is void; rest a finger on the pad again")
+                touching_since, tare, baseline, win, lost_at = None, [], None, [], None
             else:
+                if lost_at is not None:
+                    out(f"   touch lost for {(now - lost_at) * 1000:.0f} ms - zero kept")
+                    lost_at = None
                 if touching_since is None:
                     touching_since = now
                 if baseline is None:

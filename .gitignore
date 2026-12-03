@@ -32,3 +32,6 @@ breeding_*.json
 Thumbs.db
 .vscode/
 .idea/
+
+# Raw trackpad recordings made by host/probe_trackpad.py
+/trackpad_logs/

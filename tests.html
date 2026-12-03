@@ -649,8 +649,25 @@ fetch("../2026-11.msj").then(r => r.text()).then(async text => {
     // lifting the finger voids the zero
     ({ w, st } = fresh_());
     drive(w, st, 2000, 12); drive(w, st, 300, 40);
-    eq("scale: finger lifted -> back to 'rest a finger', zero forgotten", [drive(w, st, 200, 0, false).phase, w.baseline()], ["nofinger", null]);
+    eq("scale: finger lifted (for more than 1.5 s) -> back to 'rest a finger', zero forgotten", [drive(w, st, 1600, 0, false).phase, w.baseline()], ["nofinger", null]);
     eq("scale: finger back -> zeroing again", drive(w, st, 200, 15).phase, "taring");
+
+    // a load dropped into a bowl jolts the stylus off the pad for a moment: the zero must survive that (it used to re-zero WITH the load on)
+    ({ w, st } = fresh_());
+    drive(w, st, 2000, 12);                                   // zeroed on the stylus (12 g)
+    snap = drive(w, st, 150, 0, false);
+    eq("scale: touch lost for 0.15 s -> zero kept, still ready, flagged 'lost'", [snap.phase, w.baseline() != null && Math.round(w.baseline()), snap.lost], ["ready", 12, true]);
+    snap = drive(w, st, 200, 37);
+    eq("scale: touch back with the 25 g load on -> weighing ~25 g, not zeroed again", [snap.phase, Math.round(snap.shown), Math.round(w.baseline())], ["weighing", 25, 12]);
+    drive(w, st, 300, 0, false);                              // another jolt while it settles
+    snap = drive(w, st, 4000, ms => 37 + jitter(ms));
+    eq("scale: a jolt while weighing -> the load is still recorded (25 g)", [snap.phase, Math.abs(snap.result.grams - 25) < 0.3], ["done", true]);
+    ({ w, st } = fresh_());
+    drive(w, st, 2000, 12);
+    eq("scale: touch gone for longer than 1.5 s -> zero void, asks for a finger again", [drive(w, st, 1600, 0, false).phase, w.baseline()], ["nofinger", null]);
+    ({ w, st } = fresh_({ dropMs: 0 }));
+    drive(w, st, 2000, 12);
+    eq("scale: dropMs 0 -> the old behaviour (one 'no touch' reading voids the zero)", drive(w, st, 50, 0, false).phase, "nofinger");
 
     // restless mouse: never steady within +-2 g -> no automatic result; "Record now" takes the last second's mean
     ({ w, st } = fresh_());

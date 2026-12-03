@@ -48,8 +48,8 @@ Symptom: the app's window had the mouse icon, but its **taskbar button** (and po
 If a computer still shows an old icon: sign out and in (or restart Explorer: Task Manager → *Windows Explorer* → Restart), after `ie4uinit.exe -ClearIconCache` in a Command Prompt, which empties the icon cache so it is rebuilt.
 
 ## Making a release (what the lab downloads)
-1. `VERSION` in `host/app.py` is raised by one step with every change (one working session): 0.9 → 0.10 → 0.11 → 0.12 → 0.13 → 0.14 … (1.0 only when you say so) It shows in the app's header and window title, and in the installer's name. Commit, push.
-2. `git tag v0.14` (the current version) then `git push origin v0.14`.
+1. `VERSION` in `host/app.py` is raised by one step with every change (one working session): 0.9 → 0.10 → 0.11 → 0.12 → 0.13 → 0.14 → 0.15 … (1.0 only when you say so) It shows in the app's header and window title, and in the installer's name. Commit, push.
+2. `git tag v0.15` (the current version) then `git push origin v0.15`.
 3. GitHub → *Actions* → *Build apps* builds both systems (a few minutes). The files appear as a **draft** release (visible only to you); read the notes, then **Publish release**.
 4. You can also run it without a tag: *Actions → Build apps → Run workflow*; the files are then under *Artifacts* of that run.
 
